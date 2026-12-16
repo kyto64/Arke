@@ -853,7 +853,7 @@ fn design_files_show_the_thumbnail_they_carry(cx: &mut TestAppContext) {
     asked_icons.dedup();
     assert_eq!(
         asked_icons,
-        vec![PathBuf::from(r"C:\art365\print.psb")],
+        ["psb"],
         "only the .psb's icon is asked of the shell"
     );
 }
