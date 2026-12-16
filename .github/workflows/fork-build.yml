@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   build:
@@ -38,6 +39,16 @@ jobs:
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
         run: cargo xtask sign-check
+      # Gate: the fork's regression tests must pass before anything is published.
+      # They cover the grid exclusion (psd/psb/ai keep their type icon, a PNG still
+      # gets its thumbnail), the untouched preview path, and the fork's update
+      # target and key surviving in the source (see tests/source_checks.rs).
+      - name: fork regression tests
+        shell: bash
+        run: |
+          cargo test -p arke-app --lib design_files_show_the_thumbnail_they_carry
+          cargo test -p arke-app --lib fork_patch_and_update_target_stay_in_place
+          cargo test -p arke-app --lib grid_view_loads_thumbnails_and_icons_without_blocking
       - name: build, sign and publish the release
         shell: bash
         env:
@@ -66,3 +77,18 @@ jobs:
             !dist/arke-*-setup.exe.sha256
           if-no-files-found: error
           retention-days: 90
+      # A failed run (tests, signing, build, publish) leaves an issue, so the
+      # daily track-upstream automation never fails silently.
+      - name: open an issue on failure
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="fork-build is failing"
+          body="fork-build run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} failed (branch ${{ github.ref_name }}, commit ${{ github.sha }}). Nothing was published by that run. See the run log for the failing step."
+          if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -qx 0; then
+            gh issue create --title "$title" --body "$body"
+          else
+            gh issue list --state open --search "$title in:title" --json number --jq '.[0].number' | xargs -I{} gh issue comment {} --body "$body"
+          fi

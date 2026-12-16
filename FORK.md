@@ -64,7 +64,31 @@ The upstream `release.yml` is not used.
   releases and verifies them with the fork's key. A new fork release (below)
   is picked up and installed by Arke itself.
 
-## Following upstream
+## Following upstream (automated)
+
+Day to day there is nothing to do. The **track-upstream** workflow runs
+daily (and on demand): it checks for a newer upstream stable tag and, when
+one appears, rebases `psd-icon` onto it, sets the fork version (scheme
+above), pushes, and dispatches **fork-build**. fork-build first runs the
+fork regression tests — the design-thumbnail test in
+`crates/app/src/tests/thumbnails.rs` (psd/psb/ai keep their type icon in
+the grid, a PNG still gets its thumbnail) and
+`fork_patch_and_update_target_stay_in_place` in
+`crates/app/src/tests/source_checks.rs` (preview path untouched, update
+target and key still the fork's) — and publishes the signed release only
+if they pass. Installed copies then update themselves.
+
+A human is needed only when an issue appears here:
+
+- "Upstream rebase conflict: v…" — the rebase stopped; resolve it by hand
+  (manual procedure below), then re-run track-upstream.
+- "fork-build is failing" — a test, the signing check, the build or the
+  publish failed and nothing was published by that run.
+
+With no new upstream tag, track-upstream checks that this base's fork
+release exists and exits without doing anything.
+
+### Manual procedure (fallback, and how the automation does it)
 
 ```sh
 git fetch upstream --tags        # upstream = https://github.com/Koimsurai/Arke.git
