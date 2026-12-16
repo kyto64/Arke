@@ -2,6 +2,12 @@
 
 由 `cargo xtask version` 從 `.changeset/` 的檔案產生；英文版是 [CHANGELOG.md](CHANGELOG.md)。
 
+## 0.113.2 (2026-12-16)
+
+### 修正
+
+- Fork 版本（kyto64/Arke，psd-icon 分支）：Illustrator 檔案（.ai）在圖示／格狀檢視中也改為顯示類型圖示，與 fork 0.13.2 起的 Photoshop 檔案（.psd/.psb）相同；預覽窗格與 Quick Look 仍顯示檔案內容。Fork 的版本編號使用保留範圍，不會與上游衝突（見 FORK.md）。
+
 ## 0.13.2 (2026-12-15)
 
 ### 修正
