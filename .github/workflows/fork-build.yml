@@ -41,13 +41,17 @@ jobs:
         run: cargo xtask sign-check
       # Gate: the fork's regression tests must pass before anything is published.
       # They cover the grid exclusion (psd/psb/ai keep their type icon, a PNG still
-      # gets its thumbnail), the untouched preview path, and the fork's update
-      # target and key surviving in the source (see tests/source_checks.rs).
+      # gets its thumbnail), the preview pane and Quick Look still showing a design
+      # file's thumbnail, the fork's update target and key surviving in the source
+      # (see tests/source_checks.rs), and the version staying in the fork's
+      # reserved range (X.(Y+100).Z).
       - name: fork regression tests
         shell: bash
         run: |
           cargo test -p arke-app --lib design_files_show_the_thumbnail_they_carry
+          cargo test -p arke-app --lib design_files_still_preview_the_thumbnail_they_carry
           cargo test -p arke-app --lib fork_patch_and_update_target_stay_in_place
+          cargo test -p arke-app --lib fork_version_stays_in_the_forks_reserved_range
           cargo test -p arke-app --lib grid_view_loads_thumbnails_and_icons_without_blocking
       - name: build, sign and publish the release
         shell: bash
