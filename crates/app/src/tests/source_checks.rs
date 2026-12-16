@@ -2997,3 +2997,41 @@ fn locale_texts_dont_spell_out_keys_the_user_can_change() {
     }
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
+
+/// Fork check (kyto64/Arke, psd-icon): the fork's differences must survive a rebase
+/// onto a new upstream tag. If upstream work makes a rebase drop one of them silently,
+/// this fails instead of shipping a build that lost the fork's point: the grid
+/// exclusion of design files in `media.rs`, the untouched preview path, the update
+/// target (`release.toml` names this fork) and the fork's update key.
+#[test]
+fn fork_patch_and_update_target_stay_in_place() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |path: &std::path::Path| {
+        std::fs::read_to_string(path)
+            .unwrap_or_else(|_| panic!("reading {}", path.display()))
+    };
+    let media = read(&app.join("src/media.rs"));
+    assert!(
+        media.contains("!matches!(entry.extension(), \"psd\" | \"psb\" | \"ai\")"),
+        "fork: the grid design-thumbnail exclusion (psd/psb/ai) is missing in media.rs"
+    );
+    let preview = read(&app.join("src/explorer/preview/load.rs"));
+    assert!(
+        preview.contains("design_thumbnail"),
+        "fork: the preview pane must still show a design file's thumbnail"
+    );
+    assert!(
+        !preview.contains("\"psd\" | \"psb\" | \"ai\""),
+        "fork: the preview path must not exclude design files"
+    );
+    let release_toml = read(&app.join("../../release.toml"));
+    assert!(
+        release_toml.contains("repo = \"kyto64/Arke\""),
+        "fork: release.toml must name kyto64/Arke as the releases repository"
+    );
+    let update_sig = read(&app.join("src/update_sig.rs"));
+    assert!(
+        update_sig.contains("RWTz5nROBN0tybRHrcVXL/+LqdXZR426Y5c0zc27H7rHgUCiZ7kblITI"),
+        "fork: update_sig.rs must hold the fork's own update public key"
+    );
+}

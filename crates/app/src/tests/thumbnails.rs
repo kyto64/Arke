@@ -1033,10 +1033,14 @@ fn design_files_show_the_thumbnail_they_carry(cx: &mut TestAppContext) {
             file("logo.ai", 100),
             file("plain.ai", 100),
             file("poster.psd", 100),
+            file("print.psb", 100),
+            file("photo.png", 100),
         ],
     );
     let jpeg = jpeg_bytes(160, 90);
     fs.set_content(r"C:\art365\poster.psd", psd_with_thumbnail(&jpeg));
+    fs.set_content(r"C:\art365\print.psb", psd_with_thumbnail(&jpeg));
+    fs.set_content(r"C:\art365\photo.png", png_bytes(160, 90));
     let xmp = format!(
         "%PDF-1.6\n<x:xmpmeta><xmpGImg:format>JPEG</xmpGImg:format><xmpGImg:image>{}</xmpGImg:image></x:xmpmeta>",
         base64(&jpeg)
@@ -1048,9 +1052,9 @@ fn design_files_show_the_thumbnail_they_carry(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\art365"));
 
     cx.simulate_keystrokes("ctrl-shift-2");
-    // Fork patch (psd-icon): poster.psd and logo.ai keep their type icons in the grid,
-    // so no design file is expected to load a thumbnail here.
-    let expected: Vec<(PathBuf, MediaKind)> = Vec::new();
+    // Fork patch (psd-icon): poster.psd, print.psb and logo.ai keep their type icons in
+    // the grid, so no design file loads a thumbnail here; the PNG beside them still does.
+    let expected = vec![(PathBuf::from(r"C:\art365\photo.png"), MediaKind::Thumbnail)];
     let px = view.update(cx, |v, _| v.thumbnail_px());
     let plain_key = || {
         MediaKey::sized(Path::new(r"C:\art365"), &file("plain.ai", 100), Some(px))

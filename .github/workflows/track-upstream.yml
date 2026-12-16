@@ -1,0 +1,124 @@
+# Upstream tracking (kyto64/Arke, psd-icon branch): once a day, check whether
+# Koimsurai/Arke has a newer stable release tag. If it does, rebase the fork's
+# patch commits onto that tag, set the fork version (see FORK.md, "Version
+# numbers"), push, and dispatch fork-build, which runs the fork regression
+# tests and only then publishes a signed release that installed copies pick
+# up by themselves. If the rebase conflicts (or a later step fails), the run
+# opens an issue here and stops: it never resolves conflicts on its own and
+# never publishes a broken tree. With nothing new upstream it exits at once.
+name: track-upstream
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: psd-icon
+          fetch-depth: 0
+      - name: follow the newest upstream stable tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "kyto64"
+          git config user.email "kira@kyto.jp"
+          fail_issue() {
+            local title="$1" body="$2"
+            if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -qx 0; then
+              gh issue create --title "$title" --body "$body"
+            else
+              gh issue list --state open --search "$title in:title" --json number --jq '.[0].number' | xargs -I{} gh issue comment {} --body "$body"
+            fi
+          }
+          # Newest upstream stable tag (no -rc / -nightly), and the newest
+          # upstream tag already in this branch's history (the current base).
+          latest=$(git ls-remote --tags https://github.com/Koimsurai/Arke.git \
+            | grep -oP 'refs/tags/v\d+\.\d+\.\d+$' | sed 's|refs/tags/v||' | sort -V | tail -1)
+          base=$(git tag --merged HEAD | grep -oP '^v\d+\.\d+\.\d+$' | sed 's|^v||' | sort -V | tail -1)
+          echo "upstream latest: $latest / fork base: $base"
+          map_version() { # upstream X.Y.Z -> fork X.(Y+100).Z
+            local IFS=. parts=($1)
+            echo "${parts[0]}.$((${parts[1]} + 100)).${parts[2]}"
+          }
+          if [ "$latest" = "$base" ]; then
+            mapped=$(map_version "$base")
+            # The first fork release predates the scheme and was plain $base.
+            if gh release view "v$mapped" >/dev/null 2>&1 || gh release view "v$base" >/dev/null 2>&1; then
+              echo "fork release for upstream $base already published: nothing to do"
+              exit 0
+            fi
+            echo "base is current but no fork release exists: dispatching fork-build"
+            gh workflow run fork-build.yml --ref psd-icon
+            exit 0
+          fi
+          newest=$(printf '%s\n%s\n' "$base" "$latest" | sort -V | tail -1)
+          if [ "$newest" != "$latest" ]; then
+            echo "fork base $base is ahead of upstream latest $latest: nothing to do"
+            exit 0
+          fi
+          # Fork version: the mapped tag, bumped past the previous fork release.
+          mapped=$(map_version "$latest")
+          last_fork=$(gh release list --limit 100 --json tagName --jq '.[].tagName' \
+            | grep -oP '^v\d+\.\d+\.\d+$' | sed 's|^v||' | sort -V | tail -1 || true)
+          while [ -n "$last_fork" ]; do
+            top=$(printf '%s\n%s\n' "$mapped" "$last_fork" | sort -V | tail -1)
+            if [ "$top" = "$mapped" ] && [ "$mapped" != "$last_fork" ]; then break; fi
+            IFS=. read -r a b c <<< "$mapped"
+            mapped="$a.$b.$((c + 1))"
+          done
+          echo "new upstream $latest -> fork version $mapped (previous fork release: ${last_fork:-none})"
+          git fetch https://github.com/Koimsurai/Arke.git "refs/tags/v$latest:refs/tags/v$latest" --no-tags || true
+          if ! git rebase "v$latest"; then
+            git rebase --abort || true
+            fail_issue "Upstream rebase conflict: v$latest" \
+              "track-upstream could not rebase psd-icon onto upstream v$latest without conflicts, so it stopped and published nothing. Resolve the rebase by hand (see FORK.md), then re-run track-upstream. Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            exit 1
+          fi
+          # Release commit: fork version in Cargo.toml + changelog sections.
+          python3 - "$mapped" "$latest" <<'PY'
+          import re, sys, datetime, pathlib
+          mapped, latest = sys.argv[1], sys.argv[2]
+          date = datetime.date.today().isoformat()
+          cargo = pathlib.Path("Cargo.toml")
+          text = cargo.read_text()
+          text, n = re.subn(r'(?m)^version = "[0-9.]+"$', f'version = "{mapped}"', text, count=1)
+          assert n == 1, "Cargo.toml version line not found"
+          cargo.write_text(text)
+          notes = {
+              "CHANGELOG.md": ("Fixes", f"Fork build: rebased onto upstream {latest}; no fork feature changes."),
+              "CHANGELOG.zh-TW.md": ("修正", f"Fork 版本：已 rebase 至上游 {latest}；fork 功能無變更。"),
+              "CHANGELOG.zh-CN.md": ("修复", f"Fork 版本：已 rebase 至上游 {latest}；fork 功能无变更。"),
+          }
+          for name, (head, line) in notes.items():
+              p = pathlib.Path(name)
+              lines = p.read_text().splitlines(keepends=True)
+              entry = f"## {mapped} ({date})\n\n### {head}\n\n- {line}\n\n"
+              for i, l in enumerate(lines):
+                  if l.startswith("## "):
+                      lines.insert(i, entry)
+                      break
+              else:
+                  raise SystemExit(f"no version section found in {name}")
+              p.write_text("".join(lines))
+          PY
+          git add Cargo.toml CHANGELOG.md CHANGELOG.zh-TW.md CHANGELOG.zh-CN.md
+          git commit -m "chore(release): fork version $mapped on upstream $latest"
+          if ! git push --force-with-lease origin psd-icon; then
+            fail_issue "Upstream tracking failed after rebase: v$latest" \
+              "track-upstream rebased psd-icon onto upstream v$latest but the push failed, so nothing was published. Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            exit 1
+          fi
+          gh workflow run fork-build.yml --ref psd-icon
+          echo "dispatched fork-build for fork version $mapped"
