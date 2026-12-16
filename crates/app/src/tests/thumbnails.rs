@@ -1145,6 +1145,50 @@ fn design_files_without_a_thumbnail_ask_their_provider(cx: &mut TestAppContext) 
     );
 }
 
+/// Fork check (kyto64/Arke, psd-icon): the grid exclusion above must not leak into the
+/// preview. The preview pane and Quick Look go through `explorer::preview`, not through
+/// the grid's media keys, and still show the thumbnail a design file carries (#365) —
+/// for a Photoshop file and an Illustrator file alike.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn design_files_still_preview_the_thumbnail_they_carry(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\art365",
+        vec![file("logo.ai", 100), file("poster.psd", 100)],
+    );
+    let jpeg = jpeg_bytes(160, 90);
+    fs.set_content(r"C:\art365\poster.psd", psd_with_thumbnail(&jpeg));
+    let xmp = format!(
+        "%PDF-1.6\n<x:xmpmeta><xmpGImg:format>JPEG</xmpGImg:format><xmpGImg:image>{}</xmpGImg:image></x:xmpmeta>",
+        base64(&jpeg)
+    );
+    fs.set_content(r"C:\art365\logo.ai", xmp.into_bytes());
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\art365");
+    wait_until(cx, &view, "load", loaded(r"C:\art365"));
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        cx.notify();
+    });
+    let shows_picture = |name: &'static str| {
+        move |v: &Explorer, cx: &App| {
+            v.preview.read(cx).shown().is_some_and(|p| {
+                p.entry.name.as_ref() == name
+                    && matches!(p.body, crate::explorer::PreviewBody::Image { .. })
+            })
+        }
+    };
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "logo.ai previewed", shows_picture("logo.ai"));
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "poster.psd previewed", shows_picture("poster.psd"));
+    // Quick Look reads the same preview store: the picture stays.
+    cx.simulate_keystrokes("space");
+    assert!(view.update(cx, |v, _| v.quick_look.open));
+    wait_until_app(cx, &view, "poster.psd in Quick Look", shows_picture("poster.psd"));
+}
+
 /// Songs get the cover art they hold, from the same host as video frames; one without keeps its
 /// icon (#449). Neither wears the play mark videos get in the icons view (#481).
 #[gpui::test]

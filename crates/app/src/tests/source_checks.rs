@@ -2902,3 +2902,53 @@ fn fork_patch_and_update_target_stay_in_place() {
         "fork: update_sig.rs must hold the fork's own update public key"
     );
 }
+
+/// Fork check (kyto64/Arke, psd-icon): the fork's version scheme (FORK.md) keeps fork
+/// releases in a range upstream will never use — upstream X.Y.Z is released here as
+/// X.(Y+100).Z — because the updater compares plain semver triples. A rebase that loses
+/// the release commit, or a release commit that forgets the mapping, puts the version
+/// back in upstream's range: the fork's installed copies would then stop being offered
+/// newer builds, and the tag could collide with upstream's. So the workspace version
+/// must sit in the reserved range, and the changelogs' newest section must be that
+/// version (the release commit writes both together).
+#[test]
+fn fork_version_stays_in_the_forks_reserved_range() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |path: &std::path::Path| {
+        std::fs::read_to_string(path)
+            .unwrap_or_else(|_| panic!("reading {}", path.display()))
+    };
+    let cargo = read(&root.join("Cargo.toml"));
+    let package = cargo
+        .split_once("[workspace.package]")
+        .map(|(_, rest)| rest)
+        .expect("fork: Cargo.toml has no [workspace.package]");
+    let version = package
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("version = \"")
+                .and_then(|rest| rest.strip_suffix('"'))
+        })
+        .expect("fork: no version in [workspace.package]");
+    let parts: Vec<u64> = version
+        .split('.')
+        .map(|p| p.parse().expect("fork: version is not a semver triple"))
+        .collect();
+    assert_eq!(parts.len(), 3, "fork: version is not a semver triple");
+    assert!(
+        parts[1] >= 100,
+        "fork: version {version} is in upstream's range; map it to X.(Y+100).Z (FORK.md)"
+    );
+    for name in ["CHANGELOG.md", "CHANGELOG.zh-TW.md", "CHANGELOG.zh-CN.md"] {
+        let changelog = read(&root.join(name));
+        let newest = changelog
+            .lines()
+            .find(|line| line.starts_with("## "))
+            .expect("fork: no version section");
+        assert!(
+            newest.starts_with(&format!("## {version} ")),
+            "fork: {name}'s newest section is '{newest}', not the workspace version {version}"
+        );
+    }
+}
