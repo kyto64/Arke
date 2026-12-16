@@ -597,8 +597,13 @@ impl MediaKey {
         // A design file's own thumbnail (#365), or a camera raw file's own preview (#333), until it
         // turns out to have none: then a provider's or its type's icon, below. Without thumbnails
         // (Details) that icon at once.
+        // Fork patch (kyto64/Arke, psd-icon): Photoshop files (.psd/.psb) keep their type icon
+        // in the grid, as in File Explorer, so a PSD sitting next to the PNG exported from it
+        // can be told apart at a glance. The preview pane and Quick Look are separate paths
+        // (explorer::preview) and still show the PSD's content.
         if let Some(px) = thumbnail_px
             && (can_design_thumbnail(entry) || can_raw_thumbnail(entry))
+            && !matches!(entry.extension(), "psd" | "psb")
             && !has_no_preview(&path, entry)
         {
             return Some(Self {
