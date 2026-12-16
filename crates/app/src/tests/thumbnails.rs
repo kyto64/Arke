@@ -1070,9 +1070,15 @@ fn design_files_show_the_thumbnail_they_carry(cx: &mut TestAppContext) {
         shell.video_thumbs.lock().is_empty(),
         "Windows' thumbnails aren't asked for"
     );
-    assert!(
-        shell.type_icons.lock().is_empty(),
-        "nor its icon: Arke has one for the type"
+    // Arke has type icons of its own for .psd and .ai, so the shell is asked only
+    // for the .psb's icon (a type the theme has none for).
+    let mut asked_icons = shell.type_icons.lock().clone();
+    asked_icons.sort();
+    asked_icons.dedup();
+    assert_eq!(
+        asked_icons,
+        vec![PathBuf::from(r"C:\art365\print.psb")],
+        "only the .psb's icon is asked of the shell"
     );
 }
 
