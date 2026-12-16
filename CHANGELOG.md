@@ -496,6 +496,11 @@ Open a part below, or press Ctrl+F and search for a word.
 - In a split tab, Home in the sidebar opens in the side you're in even when the other side already shows Home (#1031)
 - Deleting or moving a big folder is faster: its size is no longer worked out again and again while it empties
 - An FTP address typed in the path bar with its password, like `ftp://user:password@host`, signs in with it, as File Explorer does; the password is used for this session only and never shows in the path, tabs or history (#1169)
+## 0.113.2 (2026-12-16)
+
+### Fixes
+
+- Fork build (kyto64/Arke, branch psd-icon): Illustrator files (.ai) keep their type icon in the icons/grid view too, as Photoshop files (.psd/.psb) have since the fork's 0.13.2; the preview pane and Quick Look still show the file's content. Fork version numbers use a reserved range so they never collide with upstream's (see FORK.md).
 
 ## 0.13.2 (2026-12-15)
 
