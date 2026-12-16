@@ -64,31 +64,52 @@ The upstream `release.yml` is not used.
   releases and verifies them with the fork's key. A new fork release (below)
   is picked up and installed by Arke itself.
 
-## Following upstream (automated)
+## Following upstream (Claude Code sessions, dispatched per occurrence)
 
-Day to day there is nothing to do. The **track-upstream** workflow runs
-daily (and on demand): it checks for a newer upstream stable tag and, when
-one appears, rebases `psd-icon` onto it, sets the fork version (scheme
-above), pushes, and dispatches **fork-build**. fork-build first runs the
-fork regression tests — the design-thumbnail test in
-`crates/app/src/tests/thumbnails.rs` (psd/psb/ai keep their type icon in
-the grid, a PNG still gets its thumbnail) and
-`fork_patch_and_update_target_stay_in_place` in
-`crates/app/src/tests/source_checks.rs` (preview path untouched, update
-target and key still the fork's) — and publishes the signed release only
-if they pass. Installed copies then update themselves.
+Day to day there is nothing to do. The flow has three parts:
+
+1. **Detection (GitHub Actions).** The **track-upstream** workflow runs
+   daily and only detects: when a newer upstream stable tag appears, it
+   opens one issue titled "Upstream release detected: v…". It never
+   rebases, tests or publishes anything itself.
+2. **Tracking work (Claude Code).** Muse (fleet head) runs a daily
+   check; when a detection issue is open, it writes a self-contained
+   tracking instruction on a new issue and fires a Claude Code session
+   (the "Arke 開発" routine bound to this repository, API trigger, no
+   schedule of its own) for that occurrence, then tracks the session to
+   closure. The session rebases `psd-icon` onto the new tag — resolving
+   conflicts by reading what the conflicting code means, keeping the fork
+   invariants below — sets the fork version (scheme above), runs the
+   fork regression tests, pushes, dispatches **fork-build**, and
+   confirms the release is published, reporting the result on its issue.
+3. **Build and publish (GitHub Actions).** **fork-build** first runs the
+   fork regression tests — the design-thumbnail test in
+   `crates/app/src/tests/thumbnails.rs` (psd/psb/ai keep their type icon
+   in the grid, a PNG still gets its thumbnail) and
+   `fork_patch_and_update_target_stay_in_place` in
+   `crates/app/src/tests/source_checks.rs` (preview path untouched,
+   update target and key still the fork's) — and publishes the signed
+   release only if they pass. Installed copies then update themselves.
+
+Fork invariants every rebase must keep:
+
+- the `psd` / `psb` / `ai` exclusion on the grid design route in
+  `crates/app/src/media.rs` (`MediaKey::at`), with the preview pane and
+  Quick Look untouched;
+- `release.toml` naming `kyto64/Arke` and the fork's minisign public key
+  in `crates/app/src/update_sig.rs`;
+- the fork regression tests above, adjusted only when upstream changes
+  make an assertion factually wrong (with the reason recorded).
 
 A human is needed only when an issue appears here:
 
-- "Upstream rebase conflict: v…" — the rebase stopped; resolve it by hand
-  (manual procedure below), then re-run track-upstream.
 - "fork-build is failing" — a test, the signing check, the build or the
   publish failed and nothing was published by that run.
+- A tracking session reporting it is stuck (a conflict it cannot resolve
+  by meaning, or a test failure it cannot attribute) — see the manual
+  procedure below.
 
-With no new upstream tag, track-upstream checks that this base's fork
-release exists and exits without doing anything.
-
-### Manual procedure (fallback, and how the automation does it)
+### Manual procedure (fallback, and what the tracking session does)
 
 ```sh
 git fetch upstream --tags        # upstream = https://github.com/Koimsurai/Arke.git
