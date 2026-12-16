@@ -817,10 +817,9 @@ fn design_files_show_the_thumbnail_they_carry(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\art365"));
 
     cx.simulate_keystrokes("ctrl-shift-2");
-    let expected = vec![
-        (PathBuf::from(r"C:\art365\logo.ai"), MediaKind::Thumbnail),
-        (PathBuf::from(r"C:\art365\poster.psd"), MediaKind::Thumbnail),
-    ];
+    // Fork patch (psd-icon): poster.psd keeps its type icon in the grid, so only the
+    // Illustrator file is expected to load a thumbnail here.
+    let expected = vec![(PathBuf::from(r"C:\art365\logo.ai"), MediaKind::Thumbnail)];
     let px = view.update(cx, |v, _| v.thumbnail_px());
     let plain_key = || {
         MediaKey::sized(Path::new(r"C:\art365"), &file("plain.ai", 100), Some(px))
