@@ -1,15 +1,18 @@
-# Fork build (kyto64/Arke, psd-icon branch): builds the Windows x64 installer
-# (arke-<version>-setup.exe) as the main artifact, plus the portable exe.
-# The upstream release.yml is not used: its publish job signs with the official
-# MINISIGN_SECRET_KEY, which this fork does not have. Run manually from the
-# Actions tab (workflow_dispatch); the files are attached to the run as artifacts.
+# Fork build & release (kyto64/Arke, psd-icon branch): builds the Windows x64
+# installer (arke-<version>-setup.exe) and publishes it as a signed GitHub
+# Release on this fork, so installed copies can auto-update from the fork
+# (release.toml points at kyto64/Arke and update_sig.rs holds the fork's own
+# minisign public key; the matching secret is the MINISIGN_SECRET_KEY repo
+# secret). Run manually from the Actions tab (workflow_dispatch).
+# The upstream release.yml is not used; this reuses its build steps and
+# `cargo xtask publish` without the upstream publish job's other-arch builds.
 name: fork-build
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -29,13 +32,21 @@ jobs:
       # the upstream composite action installs a pinned, hash-checked copy.
       - name: install Inno Setup
         uses: ./.github/actions/install-inno-setup
-      - name: build x64 installer and portable exe
+      # Fail fast if the secret doesn't match the public key built into the app.
+      - name: check signing key
+        shell: bash
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: cargo xtask sign-check
+      - name: build, sign and publish the release
         shell: bash
         env:
           # Fail the run instead of silently skipping the installer.
           ARKE_REQUIRE_SETUP: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
         run: |
-          cargo xtask build stable --arch x64
+          cargo xtask publish stable --arch x64
           ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
