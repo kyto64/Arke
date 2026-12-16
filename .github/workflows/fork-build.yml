@@ -1,0 +1,57 @@
+# Fork build (kyto64/Arke, psd-icon branch): builds the Windows x64 installer
+# (arke-<version>-setup.exe) as the main artifact, plus the portable exe.
+# The upstream release.yml is not used: its publish job signs with the official
+# MINISIGN_SECRET_KEY, which this fork does not have. Run manually from the
+# Actions tab (workflow_dispatch); the files are attached to the run as artifacts.
+name: fork-build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-x64
+          workspaces: ". -> target/dist"
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-about
+      # The installer (installer/arke.iss) needs Inno Setup 6.7.4 or later (#406);
+      # the upstream composite action installs a pinned, hash-checked copy.
+      - name: install Inno Setup
+        uses: ./.github/actions/install-inno-setup
+      - name: build x64 installer and portable exe
+        shell: bash
+        env:
+          # Fail the run instead of silently skipping the installer.
+          ARKE_REQUIRE_SETUP: "1"
+        run: |
+          cargo xtask build stable --arch x64
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arke-psd-icon-setup-x64
+          path: |
+            dist/arke-*-setup.exe
+            dist/arke-*-setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arke-psd-icon-portable-x64
+          path: |
+            dist/arke-*.exe
+            !dist/arke-*-setup.exe
+            dist/arke-*.exe.sha256
+            !dist/arke-*-setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 90
