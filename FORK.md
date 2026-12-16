@@ -83,13 +83,18 @@ Day to day there is nothing to do. The flow has three parts:
    fork regression tests, pushes, dispatches **fork-build**, and
    confirms the release is published, reporting the result on its issue.
 3. **Build and publish (GitHub Actions).** **fork-build** first runs the
-   fork regression tests — the design-thumbnail test in
-   `crates/app/src/tests/thumbnails.rs` (psd/psb/ai keep their type icon
-   in the grid, a PNG still gets its thumbnail) and
-   `fork_patch_and_update_target_stay_in_place` in
-   `crates/app/src/tests/source_checks.rs` (preview path untouched,
-   update target and key still the fork's) — and publishes the signed
-   release only if they pass. Installed copies then update themselves.
+   fork regression tests — in `crates/app/src/tests/thumbnails.rs`,
+   `design_files_show_the_thumbnail_they_carry` (psd/psb/ai keep their type
+   icon in the grid, a PNG still gets its thumbnail) and
+   `design_files_still_preview_the_thumbnail_they_carry` (the preview pane
+   and Quick Look still show a design file's thumbnail); in
+   `crates/app/src/tests/source_checks.rs`,
+   `fork_patch_and_update_target_stay_in_place` (preview path untouched,
+   update target and key still the fork's) and
+   `fork_version_stays_in_the_forks_reserved_range` (the workspace version
+   is the mapped fork version, and the changelogs' newest section agrees)
+   — and publishes the signed release only if they pass. Installed copies
+   then update themselves.
 
 Fork invariants every rebase must keep:
 
