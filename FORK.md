@@ -7,13 +7,14 @@ kept public so the source of the modified build is available, as the license ask
 
 On branch `psd-icon`, currently based on upstream tag `v0.13.2`:
 
-- In the icons/grid view, Photoshop files (`.psd`, `.psb`) show their type icon
-  instead of the thumbnail embedded in the file, as in File Explorer. This makes
-  a PSD easy to tell apart from the PNG exported from it when both sit in one
-  folder with the same name.
+- In the icons/grid view, Photoshop files (`.psd`, `.psb`) and Illustrator
+  files (`.ai`) show their type icon instead of the thumbnail embedded in the
+  file, as in File Explorer. This makes a design file easy to tell apart from
+  the PNG exported from it when both sit in one folder with the same name.
+  (`.psd` / `.psb` since fork 0.13.2, `.ai` added in fork 0.113.2.)
   Only the grid thumbnail route is changed (`crates/app/src/media.rs`,
-  `MediaKey::at`). The preview pane and Quick Look still show the PSD's content,
-  and `.ai` / `.epub` thumbnails are unchanged.
+  `MediaKey::at`). The preview pane and Quick Look still show the file's
+  content, and `.epub` thumbnails are unchanged.
 - Auto-update stays on, but follows this fork: `release.toml` names
   `kyto64/Arke` as the releases repository, and `crates/app/src/update_sig.rs`
   holds the fork's own minisign public key instead of upstream's. The matching
@@ -21,6 +22,27 @@ On branch `psd-icon`, currently based on upstream tag `v0.13.2`:
   secret (never commit it). Releases published here are signed with it, so a
   copy installed from this fork updates itself from this fork — and cannot
   install upstream's builds, or vice versa.
+
+## Version numbers (fork scheme)
+
+The updater (`crates/app/src/update.rs`) compares plain semver triples only:
+a pre-release suffix makes a release invisible to stable installs (different
+channel), and build metadata (`+...`) is parsed away, so neither can mark a
+fork-only release. A fork release therefore needs a triple that is (a) higher
+than every installed fork build and (b) never equal to an upstream version,
+or following upstream breaks (an upstream rebase released under the same
+number would not be offered, and the tag name would collide).
+
+Fork versions live in a reserved range: upstream `X.Y.Z` maps to
+`X.(Y+100).Z` — e.g. upstream 0.13.2 → fork 0.113.2. (The first fork release,
+before this scheme, was plain 0.13.2.) A fork version must be strictly
+greater than both the mapped upstream base and the previous fork release;
+if it is not (a fork-only respin on the same base), bump the last component
+until it is. Upstream will not plausibly reach minor+100 before 1.0, so fork
+tags (`v0.113.2`, ...) never collide with upstream tags, and installed copies
+always see the next fork release as newer. The version lives in `Cargo.toml`
+(`[workspace.package] version`); set it as part of the release commit, with a
+matching section at the top of all three `CHANGELOG*.md` files.
 
 ## Building and releasing
 
@@ -52,13 +74,16 @@ git rebase v<new-version>        # e.g. git rebase v0.14.0
 
 Conflicts, if any, are expected only around the design-thumbnail block in
 `crates/app/src/media.rs` and the `design_files_show_the_thumbnail_they_carry`
-test in `crates/app/src/tests/thumbnails.rs`; keep the `psd` / `psb` exclusion
-and drop the PSD entry from that test's expected thumbnails. Also keep the
+test in `crates/app/src/tests/thumbnails.rs`; keep the `psd` / `psb` / `ai`
+exclusion and keep that test's expected thumbnails empty. Also keep the
 fork's `release.toml` repo and the fork key in `update_sig.rs` if upstream
 changes either file.
-After rebasing, force-push the branch and run the **fork-build** workflow
-again; it publishes a signed release of the new version, and installed
-copies update themselves from it:
+After rebasing, set the fork version in `Cargo.toml` by the scheme above
+(mapped upstream base, bumped past the previous fork release if needed),
+add the matching changelog sections, and commit that as the release commit.
+Then force-push the branch and run the **fork-build** workflow again; it
+publishes a signed release of the new version, and installed copies update
+themselves from it:
 
 ```sh
 git push --force-with-lease origin psd-icon
