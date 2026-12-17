@@ -171,11 +171,12 @@ jobs:
           ARKE_REQUIRE_SETUP: "1"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          echo "publishing fork version $VERSION"
-          cargo xtask publish stable --arch x64 # zizmor: ignore[use-trusted-publishing] publishes a GitHub release, not a package index
-          ls -l dist
+          FORK_VERSION: ${{ needs.version.outputs.version }}
+        # The version being published shows in the step log as FORK_VERSION.
+        run: cargo xtask publish stable --arch x64 # zizmor: ignore[use-trusted-publishing] publishes a GitHub release, not a package index
+      - name: list the published files
+        shell: bash
+        run: ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arke-fork-setup-x64
