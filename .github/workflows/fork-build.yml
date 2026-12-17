@@ -44,7 +44,7 @@ jobs:
       # gets its thumbnail), the preview pane and Quick Look still showing a design
       # file's thumbnail, the fork's update target and key surviving in the source
       # (see tests/source_checks.rs), and the version staying in the fork's
-      # reserved range (X.(Y+100).Z).
+      # reserved range (X.(Y+100).Z), and publish staying idempotent (issue #4).
       - name: fork regression tests
         shell: bash
         run: |
@@ -53,6 +53,9 @@ jobs:
           cargo test -p arke-app --lib fork_patch_and_update_target_stay_in_place
           cargo test -p arke-app --lib fork_version_stays_in_the_forks_reserved_range
           cargo test -p arke-app --lib grid_view_loads_thumbnails_and_icons_without_blocking
+          # Publishing an already-published version again: identical files are skipped
+          # (the run stays green), other bytes under the same names still fail (issue #4).
+          cargo test -p xtask publishing_again
       - name: build, sign and publish the release
         shell: bash
         env:

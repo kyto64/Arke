@@ -1373,9 +1373,23 @@ fn prebuilt_linux(dist: &Path, version: &str) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
+/// GitHub's form of a file's SHA-256 (an asset's `digest`): `sha256:<hex>`.
+fn github_digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold("sha256:".to_owned(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+}
+
 /// The files of `uploads` a release doesn't have yet, given the assets it has (GitHub's JSON):
-/// what is left when an earlier try stopped halfway. One that is there with other bytes is an
-/// error, not replaced: someone may have it already. A signature may differ and still be good.
+/// what is left when an earlier try stopped halfway. A file the release has with the same
+/// SHA-256 is skipped, so publishing the same build again is a no-op. One that is there with
+/// other bytes is an error, not replaced: someone may have it already, and the same version built
+/// into other bytes is worth stopping for (fork issue #4). Every such file is named, with both
+/// digests. An asset without a digest can't be shown identical, so it counts as other bytes. A
+/// signature may differ and still be good.
 fn missing_uploads(
     uploads: Vec<(PathBuf, String)>,
     assets: &serde_json::Value,
@@ -1388,6 +1402,7 @@ fn missing_uploads(
             .find(|a| a["name"] == name && a["state"] == "uploaded")
     };
     let mut missing = Vec::new();
+    let mut differing = Vec::new();
     for (file, name) in uploads {
         let Some(asset) = there(&name) else {
             missing.push((file, name));
@@ -1397,15 +1412,21 @@ fn missing_uploads(
             continue;
         }
         let bytes = std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
-        let digest = Sha256::digest(&bytes)
+        let built = github_digest(&bytes);
+        let published = asset["digest"].as_str().unwrap_or("no digest");
+        if published != built {
+            differing.push((name, format!("release {published}, built {built}")));
+        }
+    }
+    if let Some((first, _)) = differing.first() {
+        let list = differing
             .iter()
-            .fold("sha256:".to_owned(), |mut s, b| {
-                let _ = write!(s, "{b:02x}");
-                s
-            });
-        ensure!(
-            asset["digest"] == digest.as_str(),
-            "the release has another {name} already"
+            .map(|(name, digests)| format!("{name}: {digests}"))
+            .collect::<Vec<_>>()
+            .join("\n  ");
+        bail!(
+            "the release has another {first} already: the same names with other bytes, so \
+             nothing was replaced (publish a new version instead)\n  {list}"
         );
     }
     Ok(missing)
@@ -1419,7 +1440,8 @@ fn missing_uploads(
 ///
 /// The release is a draft until every file is up, so a step that fails leaves nothing half
 /// published (0.13.0 was out without its fixed-name files, and the README's links were dead).
-/// Run again, it goes on with the files the release doesn't have.
+/// Run again, it goes on with the files the release doesn't have; run again for a release that
+/// is out with these very files, it does nothing and succeeds.
 #[expect(clippy::too_many_lines, reason = "one release, step by step")]
 fn cmd_publish(args: &[String]) -> Result<()> {
     let repo = releases_repo();
@@ -1545,7 +1567,16 @@ fn cmd_publish(args: &[String]) -> Result<()> {
     let id = release["id"]
         .as_u64()
         .with_context(|| format!("creating the release failed: {release}"))?;
-    for (file, name) in missing_uploads(uploads, &release["assets"])? {
+    let missing = missing_uploads(uploads, &release["assets"])?;
+    // Published before with these very files: nothing to upload and nothing to change.
+    if missing.is_empty() && release["draft"] == false {
+        println!(
+            "{tag} is published already with identical files: skipping ({})",
+            release["html_url"].as_str().unwrap_or_default()
+        );
+        return Ok(());
+    }
+    for (file, name) in missing {
         let answer = curl(&[
             "-sS",
             "-X",
@@ -2154,5 +2185,93 @@ mod tests {
             trusted_comment("arke-0.9.0.exe", "0.9.0"),
             "file:arke-0.9.0.exe version:0.9.0"
         );
+    }
+
+    /// Fork issue #4: publishing a version again with the files the release already has is a
+    /// no-op; the same names with other bytes stop the run, naming every one with both digests.
+    #[test]
+    fn publishing_again_skips_identical_files_and_refuses_other_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            (path, name.to_owned())
+        };
+        let asset = |name: &str, bytes: &[u8]| serde_json::json!({"name": name, "state": "uploaded", "digest": github_digest(bytes)});
+        let exe = file("arke-1.0.0.exe", b"exe");
+        let setup = file("arke-1.0.0-setup.exe", b"setup");
+        let sig = file("arke-1.0.0.exe.minisig", b"signed today");
+        let notes = file("arke-1.0.0-notes.md", b"notes");
+        let uploads = vec![exe.clone(), setup, sig, notes];
+
+        // Out already with the very same bytes (a signature made again may differ): nothing to do.
+        let published = serde_json::json!([
+            asset("arke-1.0.0.exe", b"exe"),
+            asset("arke-1.0.0-setup.exe", b"setup"),
+            asset("arke-1.0.0.exe.minisig", b"signed yesterday"),
+            asset("arke-1.0.0-notes.md", b"notes"),
+        ]);
+        assert!(
+            missing_uploads(uploads.clone(), &published)
+                .unwrap()
+                .is_empty()
+        );
+
+        // An earlier try stopped halfway: only what the release lacks goes up, and an asset
+        // still uploading counts as lacking.
+        let halfway = serde_json::json!([
+            asset("arke-1.0.0.exe", b"exe"),
+            {"name": "arke-1.0.0-setup.exe", "state": "starter", "digest": null},
+        ]);
+        let names = |m: Vec<(PathBuf, String)>| m.into_iter().map(|(_, n)| n).collect::<Vec<_>>();
+        assert_eq!(
+            names(missing_uploads(uploads.clone(), &halfway).unwrap()),
+            [
+                "arke-1.0.0-setup.exe",
+                "arke-1.0.0.exe.minisig",
+                "arke-1.0.0-notes.md"
+            ]
+        );
+        // No release assets at all (a new release): everything goes up.
+        assert_eq!(
+            missing_uploads(uploads.clone(), &serde_json::json!([]))
+                .unwrap()
+                .len(),
+            4
+        );
+
+        // Rebuilt into other bytes: an error naming each file with both digests, never a skip.
+        let rebuilt = serde_json::json!([
+            asset("arke-1.0.0.exe", b"exe built before"),
+            asset("arke-1.0.0-setup.exe", b"setup built before"),
+            asset("arke-1.0.0-notes.md", b"notes"),
+        ]);
+        let error = missing_uploads(uploads, &rebuilt).unwrap_err().to_string();
+        assert!(
+            error.starts_with("the release has another arke-1.0.0.exe already"),
+            "{error}"
+        );
+        assert!(
+            error.contains("arke-1.0.0-setup.exe: release sha256:"),
+            "{error}"
+        );
+        assert!(
+            error.contains(&github_digest(b"exe built before")),
+            "{error}"
+        );
+        assert!(
+            error.contains(&format!("built {}", github_digest(b"exe"))),
+            "{error}"
+        );
+        assert!(!error.contains("arke-1.0.0-notes.md"), "{error}");
+
+        // An asset without a digest can't be shown identical: refused, not skipped.
+        let undigested = serde_json::json!([
+            {"name": "arke-1.0.0.exe", "state": "uploaded"},
+        ]);
+        let error = missing_uploads(vec![exe], &undigested)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("release no digest"), "{error}");
     }
 }
