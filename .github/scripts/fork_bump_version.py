@@ -1,4 +1,4 @@
-# Set the fork version mechanically (kyto64/Arke, fork branch): Cargo.toml
+# Set the fork version mechanically (kyto64/Arke, fork branch): Cargo.toml (and Cargo.lock)
 # [workspace.package] and a new top section in each of the three changelogs.
 # The format is pinned by the fork_version_stays_in_the_forks_reserved_range
 # test (the newest changelog section must be the workspace version).
@@ -23,6 +23,23 @@ assert sep, "Cargo.toml has no [workspace.package]"
 rest, n = re.subn(r'(?m)^version = "[^"]*"', 'version = "%s"' % candidate, rest, count=1)
 assert n == 1, "no version line in [workspace.package]"
 open("Cargo.toml", "w", encoding="utf-8").write(head + sep + rest)
+
+# Cargo.lock records the version of every workspace member that inherits the
+# workspace version; CI builds with --locked, so it has to move with
+# Cargo.toml (issue #7). The members come from [workspace] members.
+ws = head.partition("[workspace]")[2]
+members = re.findall(r'"([^"]+)"', re.search(r"(?s)members = \[(.*?)\]", ws).group(1))
+inherit = []
+for m in members:
+    manifest = open(m + "/Cargo.toml", encoding="utf-8").read()
+    if re.search(r"(?m)^version\.workspace = true", manifest):
+        inherit.append(re.search(r'(?m)^name = "([^"]+)"', manifest).group(1))
+lock = open("Cargo.lock", encoding="utf-8").read()
+for name in inherit:
+    lock, n = re.subn(r'(?m)^(name = "%s"\nversion = )"[^"]*"$' % re.escape(name),
+                      r'\g<1>"%s"' % candidate, lock)
+    assert n == 1, "Cargo.lock has %d entries for workspace member %s" % (n, name)
+open("Cargo.lock", "w", encoding="utf-8").write(lock)
 
 if reason == "rebase":
     sections = {

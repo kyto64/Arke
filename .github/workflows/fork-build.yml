@@ -69,8 +69,8 @@ jobs:
           # The smallest version above every existing fork release (drafts
           # included: their tags are taken too). Fork versions keep the
           # reserved X.(Y+100).Z range; within it only the patch moves.
-          tags=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
-          maxrel=$(sed 's|^v||' <<< "$tags" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name | ltrimstr("v")')
+          maxrel=$(grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$tags" | sort -V | tail -1)
           candidate=$current
           while :; do
             top=$(printf '%s\n%s\n' "$candidate" "$maxrel" | sort -V | tail -1)
@@ -94,7 +94,7 @@ jobs:
           python3 .github/scripts/fork_bump_version.py "$candidate" "$upstream" "$(date -u +%F)" rebuild "$current"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.toml CHANGELOG.md CHANGELOG.zh-TW.md CHANGELOG.zh-CN.md
+          git add Cargo.toml Cargo.lock CHANGELOG.md CHANGELOG.zh-TW.md CHANGELOG.zh-CN.md
           git commit -m "release(fork): version $candidate (v$current was released already; upstream v$upstream)"
           # A plain push: if the branch moved meanwhile, fail rather than
           # overwrite it.

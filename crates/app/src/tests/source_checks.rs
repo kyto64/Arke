@@ -3007,8 +3007,7 @@ fn locale_texts_dont_spell_out_keys_the_user_can_change() {
 fn fork_patch_and_update_target_stay_in_place() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let read = |path: &std::path::Path| {
-        std::fs::read_to_string(path)
-            .unwrap_or_else(|_| panic!("reading {}", path.display()))
+        std::fs::read_to_string(path).unwrap_or_else(|_| panic!("reading {}", path.display()))
     };
     let media = read(&app.join("src/media.rs"));
     assert!(
@@ -3048,8 +3047,7 @@ fn fork_patch_and_update_target_stay_in_place() {
 fn fork_version_stays_in_the_forks_reserved_range() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let read = |path: &std::path::Path| {
-        std::fs::read_to_string(path)
-            .unwrap_or_else(|_| panic!("reading {}", path.display()))
+        std::fs::read_to_string(path).unwrap_or_else(|_| panic!("reading {}", path.display()))
     };
     let cargo = read(&root.join("Cargo.toml"));
     let package = cargo
