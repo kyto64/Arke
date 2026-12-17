@@ -1,16 +1,24 @@
-# Upstream detection (kyto64/Arke, psd-icon branch): once a day, check
-# whether Koimsurai/Arke has a newer stable release tag. Detection only:
-# when a new tag appears, this workflow opens one issue recording it and
-# stops. It never rebases, tests or publishes anything itself.
+# Upstream tracking (kyto64/Arke, fork branch): once a day, check whether
+# Koimsurai/Arke has a newer stable release tag and, if so, follow it —
+# automatically, with no Claude involved on the normal path:
 #
-# The follow-up work is done by a Claude Code session, dispatched per
-# occurrence by Muse (fleet head) exactly like the other development
-# repos: Muse's daily check spots the detection issue, writes the
-# self-contained tracking instruction on a new issue, fires the "Arke
-# 開発" routine session for kyto64/Arke, and tracks it to closure. The
-# session rebases psd-icon, pushes, and dispatches fork-build, which runs
-# the fork regression tests and only then publishes a signed release.
-# See FORK.md, "Following upstream".
+#   detect the new tag -> rebase the fork branch onto it -> set the fork
+#   version mechanically -> push -> dispatch fork-build, whose
+#   regression-test gate decides whether the signed release is published.
+#   Installed copies then update themselves from the fork's releases.
+#
+# The rebase is plain `git rebase`. The only conflicts ever resolved
+# mechanically are in the files whose version-owned parts this workflow
+# rewrites itself right after the rebase: Cargo.toml's version line
+# (resolved to the upstream side, then overwritten with the fork version)
+# and the three changelogs (both sides of a conflicting hunk are kept,
+# then the new fork section is prepended). A conflict anywhere else
+# aborts the rebase untouched and opens a failure issue
+# ("Arke 追従失敗: v…（競合）"); a fork-build failure opens
+# "fork-build is failing" (from fork-build itself). Muse's daily check
+# watches for those issues and only then dispatches a Claude Code
+# session (the "Arke 開発" routine) to fix the exception. See FORK.md,
+# "Following upstream".
 name: track-upstream
 
 on:
@@ -19,49 +27,261 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   issues: write
+  actions: write
 
 jobs:
-  detect:
+  track:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: psd-icon
+          ref: fork
           fetch-depth: 0
-      - name: detect a newer upstream stable tag
+      - name: detect, rebase, bump the fork version and dispatch fork-build
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          # Newest upstream stable tag (no -rc / -nightly), and the newest
-          # upstream tag already in this branch's history (the current base).
-          latest=$(git ls-remote --tags https://github.com/Koimsurai/Arke.git \
+          set -uo pipefail
+          upstream_url=https://github.com/Koimsurai/Arke.git
+          tmp=$(mktemp -d)
+
+          # --- helpers ---------------------------------------------------
+          # Resolve a changelog conflict by keeping both sides of every
+          # hunk (upstream's new section and the fork's section both
+          # survive; lines shared by both sides are kept once).
+          cat > "$tmp/resolve_changelog.py" <<'PY'
+          import sys
+          path = sys.argv[1]
+          try:
+              lines = open(path, encoding="utf-8").read().split("\n")
+          except OSError:
+              sys.exit(1)
+          out, i, n = [], 0, len(lines)
+          while i < n:
+              if lines[i].startswith("<<<<<<<"):
+                  i += 1
+                  ours = []
+                  while i < n and not lines[i].startswith(("=======", "|||||||")):
+                      ours.append(lines[i]); i += 1
+                  if i < n and lines[i].startswith("|||||||"):
+                      i += 1
+                      while i < n and not lines[i].startswith("======="):
+                          i += 1
+                  if i >= n:
+                      sys.exit(1)
+                  i += 1  # =======
+                  theirs = []
+                  while i < n and not lines[i].startswith(">>>>>>>"):
+                      theirs.append(lines[i]); i += 1
+                  if i >= n:
+                      sys.exit(1)
+                  i += 1  # >>>>>>>
+                  out.extend(ours)
+                  seen = set(ours)
+                  out.extend(l for l in theirs if l not in seen)
+              else:
+                  out.append(lines[i]); i += 1
+          open(path, "w", encoding="utf-8").write("\n".join(out))
+          PY
+
+          # Resolve a Cargo.toml conflict only if every conflicting line
+          # is a version line; keep the upstream side (the fork version is
+          # written over it right after the rebase anyway).
+          cat > "$tmp/resolve_cargo.py" <<'PY'
+          import re, sys
+          path = sys.argv[1]
+          try:
+              lines = open(path, encoding="utf-8").read().split("\n")
+          except OSError:
+              sys.exit(1)
+          ver = re.compile(r"^\s*version\s*=")
+          out, i, n = [], 0, len(lines)
+          while i < n:
+              if lines[i].startswith("<<<<<<<"):
+                  i += 1
+                  ours = []
+                  while i < n and not lines[i].startswith(("=======", "|||||||")):
+                      ours.append(lines[i]); i += 1
+                  if i < n and lines[i].startswith("|||||||"):
+                      i += 1
+                      while i < n and not lines[i].startswith("======="):
+                          i += 1
+                  if i >= n:
+                      sys.exit(1)
+                  i += 1  # =======
+                  theirs = []
+                  while i < n and not lines[i].startswith(">>>>>>>"):
+                      theirs.append(lines[i]); i += 1
+                  if i >= n:
+                      sys.exit(1)
+                  i += 1  # >>>>>>>
+                  if not all(ver.match(l) for l in ours + theirs):
+                      sys.exit(1)
+                  out.extend(ours)
+              else:
+                  out.append(lines[i]); i += 1
+          open(path, "w", encoding="utf-8").write("\n".join(out))
+          PY
+
+          # Set the fork version: Cargo.toml [workspace.package] and a new
+          # top section in each changelog (format pinned by the
+          # fork_version_stays_in_the_forks_reserved_range test).
+          cat > "$tmp/bump_version.py" <<'PY'
+          import re, sys
+          candidate, latest, today = sys.argv[1], sys.argv[2], sys.argv[3]
+          src = open("Cargo.toml", encoding="utf-8").read()
+          head, sep, rest = src.partition("[workspace.package]")
+          assert sep, "Cargo.toml has no [workspace.package]"
+          rest, n = re.subn(r'(?m)^version = "[^"]*"', 'version = "%s"' % candidate, rest, count=1)
+          assert n == 1, "no version line in [workspace.package]"
+          open("Cargo.toml", "w", encoding="utf-8").write(head + sep + rest)
+          sections = {
+              "CHANGELOG.md": ("Fixes",
+                  "- Fork build (kyto64/Arke, branch fork): rebased onto upstream v%s. "
+                  "The fork differences are unchanged (see FORK.md)." % latest),
+              "CHANGELOG.zh-TW.md": ("修正",
+                  "- Fork 建置（kyto64/Arke，分支 fork）：已 rebase 至上游 v%s。fork 的差異維持不變（見 FORK.md）。" % latest),
+              "CHANGELOG.zh-CN.md": ("修复",
+                  "- Fork 构建（kyto64/Arke，分支 fork）：已 rebase 至上游 v%s。fork 的差异保持不变（见 FORK.md）。" % latest),
+          }
+          for name, (fixes, line) in sections.items():
+              lines = open(name, encoding="utf-8").read().split("\n")
+              idx = next(i for i, l in enumerate(lines) if l.startswith("## "))
+              block = ["## %s (%s)" % (candidate, today), "", "### " + fixes, "", line, ""]
+              lines[idx:idx] = block
+              open(name, "w", encoding="utf-8").write("\n".join(lines))
+          print("fork version set to", candidate)
+          PY
+
+          open_failure_issue() { # $1 = title, $2 = body file
+            if gh issue list --state open --search "$1 in:title" --json number --jq 'length' | grep -qx 0; then
+              gh issue create --title "$1" --body-file "$2"
+            else
+              gh issue list --state open --search "$1 in:title" --json number --jq '.[0].number' \
+                | xargs -I{} gh issue comment {} --body-file "$2"
+            fi
+          }
+
+          # --- detect ----------------------------------------------------
+          latest=$(git ls-remote --tags "$upstream_url" \
             | grep -oP 'refs/tags/v\d+\.\d+\.\d+$' | sed 's|refs/tags/v||' | sort -V | tail -1)
           base=$(git tag --merged HEAD | grep -oP '^v\d+\.\d+\.\d+$' | sed 's|^v||' | sort -V | tail -1)
           echo "upstream latest: $latest / fork base: $base"
           if [ "$latest" = "$base" ]; then
-            echo "fork base is current: nothing to detect"
+            echo "fork base is current: nothing to do"
             exit 0
           fi
           newest=$(printf '%s\n%s\n' "$base" "$latest" | sort -V | tail -1)
           if [ "$newest" != "$latest" ]; then
-            echo "fork base $base is ahead of upstream latest $latest: nothing to detect"
+            echo "fork base $base is ahead of upstream latest $latest: nothing to do"
             exit 0
           fi
+
+          # --- fork version ----------------------------------------------
           map_version() { # upstream X.Y.Z -> fork X.(Y+100).Z (see FORK.md)
             local IFS=. parts=($1)
             echo "${parts[0]}.$((${parts[1]} + 100)).${parts[2]}"
           }
-          mapped=$(map_version "$latest")
-          title="Upstream release detected: v$latest"
-          if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -qx 0; then
-            gh issue create --title "$title" --body "Upstream Koimsurai/Arke released v$latest. This fork (branch psd-icon) is based on v$base, so the expected fork release is v$mapped (scheme in FORK.md).
+          candidate=$(map_version "$latest")
+          maxrel=$(gh release list --limit 200 --json tagName --jq '.[].tagName' \
+            | sed 's|^v||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+          while [ -n "$maxrel" ]; do
+            top=$(printf '%s\n%s\n' "$candidate" "$maxrel" | sort -V | tail -1)
+            if [ "$top" = "$candidate" ] && [ "$candidate" != "$maxrel" ]; then break; fi
+            IFS=. read -r a b c <<< "$candidate"
+            candidate="$a.$b.$((c + 1))"
+          done
+          echo "fork version for upstream v$latest: $candidate (newest existing fork release: ${maxrel:-none})"
+          if gh release view "v$candidate" >/dev/null 2>&1; then
+            echo "fork release v$candidate already exists: nothing to do"
+            exit 0
+          fi
 
-          Detection only: this issue records the new tag. The rebase, tests, push and fork-build dispatch are done by a Claude Code session fired per occurrence by Muse (fleet head), which also writes its tracking instruction on its own issue and reports the result there. Nothing is published from this issue alone."
-            echo "opened detection issue for v$latest"
+          # --- rebase ------------------------------------------------------
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          old_head=$(git rev-parse HEAD)
+          git fetch "$upstream_url" "+refs/tags/v$latest:refs/tags/v$latest"
+          git rebase "v$latest" || true
+          gd=$(git rev-parse --git-dir)
+          attempts=0
+          while [ -d "$gd/rebase-merge" ] || [ -d "$gd/rebase-apply" ]; do
+            attempts=$((attempts + 1))
+            mapfile -t conflicted < <(git diff --name-only --diff-filter=U)
+            resolvable=1
+            if [ $attempts -gt 20 ] || [ ${#conflicted[@]} -eq 0 ]; then
+              resolvable=0
+            else
+              for f in "${conflicted[@]}"; do
+                case "$f" in
+                  Cargo.toml) python3 "$tmp/resolve_cargo.py" "$f" || resolvable=0 ;;
+                  CHANGELOG.md|CHANGELOG.zh-TW.md|CHANGELOG.zh-CN.md)
+                    python3 "$tmp/resolve_changelog.py" "$f" || resolvable=0 ;;
+                  *) resolvable=0 ;;
+                esac
+              done
+            fi
+            if [ $resolvable -ne 1 ]; then
+              {
+                echo "The automated rebase of branch \`fork\` onto upstream v$latest stopped and was aborted untouched; nothing was pushed and nothing was published."
+                echo
+                echo "Base before the attempt: v$base. Fork HEAD before the attempt: $old_head."
+                stopped=$(cat "$gd/rebase-merge/stopped-sha" 2>/dev/null || true)
+                if [ -n "$stopped" ]; then
+                  echo "Rebase stopped while applying: $(git log -1 --oneline "$stopped" 2>/dev/null || echo "$stopped")"
+                  echo
+                fi
+                echo "Conflicted files:"
+                if [ ${#conflicted[@]} -gt 0 ]; then printf '%s\n' "${conflicted[@]}" | sed 's/^/- /'; else echo "- (none listed; the rebase stopped for another reason)"; fi
+                echo
+                echo "What changed on each side, per conflicted file:"
+                for f in "${conflicted[@]}"; do
+                  echo "### $f"
+                  echo "Upstream commits v$base..v$latest touching it:"
+                  git log --oneline "v$base..v$latest" -- "$f" | head -10 | sed 's/^/- /' || true
+                  echo "Fork commits v$base..HEAD touching it:"
+                  git log --oneline "v$base..$old_head" -- "$f" | head -10 | sed 's/^/- /' || true
+                  echo
+                done
+                echo "Fork commits being replayed (v$base..$old_head):"
+                git log --oneline "v$base..$old_head" | head -30 | sed 's/^/- /'
+                echo
+                echo "Next step: a Claude Code session (the Arke 開発 routine) is dispatched from this issue by Muse's daily check to resolve the conflict by meaning and finish the follow-up. Do not resolve it by guessing."
+              } > "$tmp/conflict-body.md"
+              git rebase --abort || true
+              open_failure_issue "Arke 追従失敗: v$latest（競合）" "$tmp/conflict-body.md"
+              echo "rebase conflict on v$latest: aborted and recorded on a failure issue"
+              exit 0
+            fi
+            git add -- "${conflicted[@]}"
+            GIT_EDITOR=true git rebase --continue || true
+          done
+          if ! git merge-base --is-ancestor "v$latest" HEAD; then
+            echo "rebase did not complete onto v$latest"
+            exit 1
+          fi
+          echo "rebased onto v$latest: $(git rev-parse HEAD)"
+
+          # --- version, push, dispatch ------------------------------------
+          python3 "$tmp/bump_version.py" "$candidate" "$latest" "$(date -u +%F)"
+          git add Cargo.toml CHANGELOG.md CHANGELOG.zh-TW.md CHANGELOG.zh-CN.md
+          git commit -m "release(fork): version $candidate (upstream v$latest)"
+          git push --force-with-lease="refs/heads/fork:$old_head" origin "HEAD:refs/heads/fork"
+          gh workflow run fork-build.yml --ref fork
+          echo "pushed and dispatched fork-build for fork v$candidate (upstream v$latest)"
+      - name: open an issue on failure
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="track-upstream is failing"
+          body="track-upstream run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} failed (branch ${{ github.ref_name }}, commit ${{ github.sha }}). See the run log for the failing step. A rebase conflict does not fail this run (it opens its own issue instead), so this means the automation itself broke."
+          if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -qx 0; then
+            gh issue create --title "$title" --body "$body"
           else
-            echo "detection issue for v$latest is already open"
+            gh issue list --state open --search "$title in:title" --json number --jq '.[0].number' | xargs -I{} gh issue comment {} --body "$body"
           fi
