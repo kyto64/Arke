@@ -158,8 +158,9 @@ jobs:
 
           # --- fork version ----------------------------------------------
           map_version() { # upstream X.Y.Z -> fork X.(Y+100).Z (see FORK.md)
-            local IFS=. parts=($1)
-            echo "${parts[0]}.$((${parts[1]} + 100)).${parts[2]}"
+            local a b c
+            IFS=. read -r a b c <<< "$1"
+            echo "$a.$((b + 100)).$c"
           }
           candidate=$(map_version "$latest")
           maxrel=$(gh release list --limit 200 --json tagName --jq '.[].tagName' \
@@ -243,7 +244,7 @@ jobs:
 
           # --- version, push, dispatch ------------------------------------
           python3 "$tmp/bump_version.py" "$candidate" "$latest" "$(date -u +%F)" rebase
-          git add Cargo.toml CHANGELOG.md CHANGELOG.zh-TW.md CHANGELOG.zh-CN.md
+          git add Cargo.toml Cargo.lock CHANGELOG.md CHANGELOG.zh-TW.md CHANGELOG.zh-CN.md
           git commit -m "release(fork): version $candidate (upstream v$latest)"
           git push --force-with-lease="refs/heads/fork:$old_head" origin "HEAD:refs/heads/fork"
           gh workflow run fork-build.yml --ref fork
