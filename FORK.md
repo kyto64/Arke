@@ -84,8 +84,12 @@ track-upstream (GitHub Actions, daily)
         |
         v
 fork-build (GitHub Actions)
-  5. runs the fork regression tests (below); only if they pass:
-  6. builds, signs and publishes the GitHub Release
+  5. if the branch's version is released already (a re-run), moves on
+     to the next fork version (above every existing release, normally
+     patch + 1) with the same kind of `release(fork):` commit, pushed
+     to the branch; existing releases are never touched
+  6. runs the fork regression tests (below); only if they pass:
+  7. builds, signs and publishes the GitHub Release
         |
         v
 installed copies update themselves from this fork's releases
