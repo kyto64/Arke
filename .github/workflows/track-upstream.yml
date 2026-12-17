@@ -127,34 +127,10 @@ jobs:
           PY
 
           # Set the fork version: Cargo.toml [workspace.package] and a new
-          # top section in each changelog (format pinned by the
-          # fork_version_stays_in_the_forks_reserved_range test).
-          cat > "$tmp/bump_version.py" <<'PY'
-          import re, sys
-          candidate, latest, today = sys.argv[1], sys.argv[2], sys.argv[3]
-          src = open("Cargo.toml", encoding="utf-8").read()
-          head, sep, rest = src.partition("[workspace.package]")
-          assert sep, "Cargo.toml has no [workspace.package]"
-          rest, n = re.subn(r'(?m)^version = "[^"]*"', 'version = "%s"' % candidate, rest, count=1)
-          assert n == 1, "no version line in [workspace.package]"
-          open("Cargo.toml", "w", encoding="utf-8").write(head + sep + rest)
-          sections = {
-              "CHANGELOG.md": ("Fixes",
-                  "- Fork build (kyto64/Arke, branch fork): rebased onto upstream v%s. "
-                  "The fork differences are unchanged (see FORK.md)." % latest),
-              "CHANGELOG.zh-TW.md": ("修正",
-                  "- Fork 建置（kyto64/Arke，分支 fork）：已 rebase 至上游 v%s。fork 的差異維持不變（見 FORK.md）。" % latest),
-              "CHANGELOG.zh-CN.md": ("修复",
-                  "- Fork 构建（kyto64/Arke，分支 fork）：已 rebase 至上游 v%s。fork 的差异保持不变（见 FORK.md）。" % latest),
-          }
-          for name, (fixes, line) in sections.items():
-              lines = open(name, encoding="utf-8").read().split("\n")
-              idx = next(i for i, l in enumerate(lines) if l.startswith("## "))
-              block = ["## %s (%s)" % (candidate, today), "", "### " + fixes, "", line, ""]
-              lines[idx:idx] = block
-              open(name, "w", encoding="utf-8").write("\n".join(lines))
-          print("fork version set to", candidate)
-          PY
+          # top section in each changelog. The script is shared with
+          # fork-build (which moves a re-run on to the next version); copy
+          # it aside before the rebase rewrites the working tree.
+          cp .github/scripts/fork_bump_version.py "$tmp/bump_version.py"
 
           open_failure_issue() { # $1 = title, $2 = body file
             if gh issue list --state open --search "$1 in:title" --json number --jq 'length' | grep -qx 0; then
@@ -266,7 +242,7 @@ jobs:
           echo "rebased onto v$latest: $(git rev-parse HEAD)"
 
           # --- version, push, dispatch ------------------------------------
-          python3 "$tmp/bump_version.py" "$candidate" "$latest" "$(date -u +%F)"
+          python3 "$tmp/bump_version.py" "$candidate" "$latest" "$(date -u +%F)" rebase
           git add Cargo.toml CHANGELOG.md CHANGELOG.zh-TW.md CHANGELOG.zh-CN.md
           git commit -m "release(fork): version $candidate (upstream v$latest)"
           git push --force-with-lease="refs/heads/fork:$old_head" origin "HEAD:refs/heads/fork"
