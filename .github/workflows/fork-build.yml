@@ -6,6 +6,15 @@
 # secret). Run manually from the Actions tab (workflow_dispatch).
 # The upstream release.yml is not used; this reuses its build steps and
 # `cargo xtask publish` without the upstream publish job's other-arch builds.
+#
+# A version is published once. If the Release for the version on the branch
+# exists already (a re-run, issue #6), this run does not try that version
+# again: the `version` job moves the fork version on to the smallest version
+# above every existing fork Release (normally the patch + 1), commits that the
+# way track-upstream does (`release(fork):` — Cargo.toml and the top section
+# of the three changelogs, via .github/scripts/fork_bump_version.py), pushes
+# it to the branch, and the build job builds, gates, signs and publishes that
+# commit. Existing Releases are never touched.
 name: fork-build
 
 on:
@@ -15,12 +24,106 @@ permissions:
   contents: write
   issues: write
 
+# Two runs at once could both pick the same next version.
+concurrency:
+  group: fork-build
+  cancel-in-progress: false
+
 jobs:
-  build:
-    runs-on: windows-latest
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.next.outputs.sha }}
+      version: ${{ steps.next.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+      - name: move on to the next fork version if this one is released already
+        id: next
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          current=$(python3 -c 'import re; s=open("Cargo.toml",encoding="utf-8").read().split("[workspace.package]",1)[1]; print(re.search(r"(?m)^version = \"([^\"]*)\"", s).group(1))')
+          echo "workspace version on $BRANCH: $current"
+          # gh release view fails for a missing release, but also for API
+          # trouble: tell the two apart instead of guessing.
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$current" --jq .tag_name 2>&1); then
+            released=1
+          elif grep -q "HTTP 404" <<< "$out"; then
+            released=0
+          else
+            echo "$out"; echo "could not check for release v$current"; exit 1
+          fi
+          if [ $released -eq 0 ]; then
+            echo "v$current is not released yet: building it"
+            echo "version=$current" >> "$GITHUB_OUTPUT"
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # The smallest version above every existing fork release (drafts
+          # included: their tags are taken too). Fork versions keep the
+          # reserved X.(Y+100).Z range; within it only the patch moves.
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          maxrel=$(sed 's|^v||' <<< "$tags" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          candidate=$current
+          while :; do
+            top=$(printf '%s\n%s\n' "$candidate" "$maxrel" | sort -V | tail -1)
+            if [ "$top" = "$candidate" ] && [ "$candidate" != "$maxrel" ]; then break; fi
+            IFS=. read -r a b c <<< "$candidate"
+            candidate="$a.$b.$((c + 1))"
+          done
+          IFS=. read -r a b c <<< "$candidate"
+          if [ "$b" -lt 100 ]; then
+            echo "next version $candidate is outside the fork's reserved range"; exit 1
+          fi
+          # The upstream base: the newest upstream tag on this branch, or the
+          # version mapped back (X.(Y-100).Z) when no tag is there.
+          upstream=$(git tag --merged HEAD | grep -oP '^v\d+\.\d+\.\d+$' | sed 's|^v||' \
+            | awk -F. '$2 < 100' | sort -V | tail -1 || true)
+          if [ -z "$upstream" ]; then
+            IFS=. read -r a b c <<< "$current"; upstream="$a.$((b - 100)).$c"
+          fi
+          echo "v$current is released already (newest fork release: v$maxrel): publishing v$candidate instead (upstream v$upstream)"
+
+          python3 .github/scripts/fork_bump_version.py "$candidate" "$upstream" "$(date -u +%F)" rebuild "$current"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml CHANGELOG.md CHANGELOG.zh-TW.md CHANGELOG.zh-CN.md
+          git commit -m "release(fork): version $candidate (v$current was released already; upstream v$upstream)"
+          # A plain push: if the branch moved meanwhile, fail rather than
+          # overwrite it.
+          git push origin "HEAD:refs/heads/$BRANCH"
+          echo "version=$candidate" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: open an issue on failure
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="fork-build is failing"
+          body="fork-build run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} failed while choosing the version to publish (branch ${{ github.ref_name }}, commit ${{ github.sha }}). Nothing was published by that run. See the run log of the version job."
+          if gh issue list --repo "${{ github.repository }}" --state open --search "$title in:title" --json number --jq 'length' | grep -qx 0; then
+            gh issue create --repo "${{ github.repository }}" --title "$title" --body "$body"
+          else
+            gh issue list --repo "${{ github.repository }}" --state open --search "$title in:title" --json number --jq '.[0].number' | xargs -I{} gh issue comment --repo "${{ github.repository }}" {} --body "$body"
+          fi
+
+  build:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      # The commit the version job chose: the branch head, or the version
+      # bump it pushed on top of it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -64,6 +167,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
         run: |
+          echo "publishing fork version ${{ needs.version.outputs.version }}"
           cargo xtask publish stable --arch x64
           ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -93,7 +197,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           title="fork-build is failing"
-          body="fork-build run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} failed (branch ${{ github.ref_name }}, commit ${{ github.sha }}). Nothing was published by that run. See the run log for the failing step."
+          body="fork-build run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} failed (branch ${{ github.ref_name }}, commit ${{ needs.version.outputs.sha }}). Nothing was published by that run. See the run log for the failing step."
           if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -qx 0; then
             gh issue create --title "$title" --body "$body"
           else
