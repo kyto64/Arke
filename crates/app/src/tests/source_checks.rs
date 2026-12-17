@@ -2241,7 +2241,7 @@ fn window_refreshes_are_listed() {
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
 
-/// Fork check (kyto64/Arke, psd-icon): the fork's differences must survive a rebase
+/// Fork check (kyto64/Arke, fork): the fork's differences must survive a rebase
 /// onto a new upstream tag. If upstream work makes a rebase drop one of them silently,
 /// this fails instead of shipping a build that lost the fork's point: the grid
 /// exclusion of design files in `media.rs`, the untouched preview path, the update
@@ -2279,7 +2279,7 @@ fn fork_patch_and_update_target_stay_in_place() {
     );
 }
 
-/// Fork check (kyto64/Arke, psd-icon): the fork's version scheme (FORK.md) keeps fork
+/// Fork check (kyto64/Arke, fork): the fork's version scheme (FORK.md) keeps fork
 /// releases in a range upstream will never use — upstream X.Y.Z is released here as
 /// X.(Y+100).Z — because the updater compares plain semver triples. A rebase that loses
 /// the release commit, or a release commit that forgets the mapping, puts the version
