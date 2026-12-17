@@ -1,11 +1,11 @@
-# Fork notes: kyto64/Arke (psd-icon)
+# Fork notes: kyto64/Arke (fork)
 
 A personal fork of [Koimsurai/Arke](https://github.com/Koimsurai/Arke) (AGPL-3.0),
 kept public so the source of the modified build is available, as the license asks.
 
 ## What is different
 
-On branch `psd-icon`, currently based on upstream tag `v0.13.2`:
+On branch `fork` (the default branch), currently based on upstream tag `v0.13.2`:
 
 - In the icons/grid view, Photoshop files (`.psd`, `.psb`) and Illustrator
   files (`.ai`) show their type icon instead of the thumbnail embedded in the
@@ -46,11 +46,11 @@ matching section at the top of all three `CHANGELOG*.md` files.
 
 ## Building and releasing
 
-GitHub Actions → **fork-build** → Run workflow (on branch `psd-icon`).
+GitHub Actions → **fork-build** → Run workflow (on branch `fork`).
 It builds the Windows x64 installer, signs every file with the fork key
 (`cargo xtask publish`), and publishes a GitHub Release on this fork.
 The setup exe is also attached to the run as the artifact
-`arke-psd-icon-setup-x64` (the portable exe as `arke-psd-icon-portable-x64`).
+`arke-fork-setup-x64` (the portable exe as `arke-fork-portable-x64`).
 The upstream `release.yml` is not used.
 
 ## Installing / distribution notes
@@ -64,77 +64,106 @@ The upstream `release.yml` is not used.
   releases and verifies them with the fork's key. A new fork release (below)
   is picked up and installed by Arke itself.
 
-## Following upstream (Claude Code sessions, dispatched per occurrence)
+## Following upstream (automated; Claude only for exceptions)
 
-Day to day there is nothing to do. The flow has three parts:
+Day to day there is nothing to do, and the normal path involves no
+Claude at all:
 
-1. **Detection (GitHub Actions).** The **track-upstream** workflow runs
-   daily and only detects: when a newer upstream stable tag appears, it
-   opens one issue titled "Upstream release detected: v…". It never
-   rebases, tests or publishes anything itself.
-2. **Tracking work (Claude Code).** Muse (fleet head) runs a daily
-   check; when a detection issue is open, it writes a self-contained
-   tracking instruction on a new issue and fires a Claude Code session
-   (the "Arke 開発" routine bound to this repository, API trigger, no
-   schedule of its own) for that occurrence, then tracks the session to
-   closure. The session rebases `psd-icon` onto the new tag — resolving
-   conflicts by reading what the conflicting code means, keeping the fork
-   invariants below — sets the fork version (scheme above), runs the
-   fork regression tests, pushes, dispatches **fork-build**, and
-   confirms the release is published, reporting the result on its issue.
-3. **Build and publish (GitHub Actions).** **fork-build** first runs the
-   fork regression tests — in `crates/app/src/tests/thumbnails.rs`,
-   `design_files_show_the_thumbnail_they_carry` (psd/psb/ai keep their type
-   icon in the grid, a PNG still gets its thumbnail) and
-   `design_files_still_preview_the_thumbnail_they_carry` (the preview pane
-   and Quick Look still show a design file's thumbnail); in
-   `crates/app/src/tests/source_checks.rs`,
-   `fork_patch_and_update_target_stay_in_place` (preview path untouched,
-   update target and key still the fork's) and
-   `fork_version_stays_in_the_forks_reserved_range` (the workspace version
-   is the mapped fork version, and the changelogs' newest section agrees)
-   — and publishes the signed release only if they pass. Installed copies
-   then update themselves.
+```
+upstream Koimsurai/Arke releases vX.Y.Z
+        |
+        v
+track-upstream (GitHub Actions, daily)
+  1. detects the new stable tag (no new tag -> no-op; the fork release
+     for the mapped version already exists -> no-op)
+  2. rebases branch `fork` onto the tag
+  3. sets the fork version mechanically (scheme above): Cargo.toml and
+     a new top section in all three CHANGELOG*.md, as a
+     `release(fork):` commit
+  4. pushes with --force-with-lease and dispatches fork-build
+        |
+        v
+fork-build (GitHub Actions)
+  5. runs the fork regression tests (below); only if they pass:
+  6. builds, signs and publishes the GitHub Release
+        |
+        v
+installed copies update themselves from this fork's releases
+```
 
-Fork invariants every rebase must keep:
+The rebase in step 2 is a plain `git rebase`. The only conflicts it
+ever resolves mechanically are in the files whose version-owned parts
+step 3 rewrites anyway: `Cargo.toml`'s version line (kept from the
+upstream side, then overwritten) and the three changelogs (both sides
+of a conflicting hunk are kept, then the new section is prepended).
+
+### Exceptions (this is where Claude comes in)
+
+- A rebase conflict anywhere else: track-upstream aborts the rebase
+  untouched, pushes nothing, and opens an issue titled
+  "Arke 追従失敗: v…（競合）" listing the conflicted files and what
+  changed on each side.
+- A fork-build failure (a regression test, the signing check, the
+  build, the publish): fork-build opens "fork-build is failing"
+  (or comments on it if already open). Nothing was published.
+- A track-upstream failure itself opens "track-upstream is failing".
+
+Muse (fleet head) runs a daily check that watches those issues. When
+one is open and no session is already on it, Muse writes a
+self-contained exception-handling instruction on a new issue and fires
+a Claude Code session (the "Arke 開発" routine bound to this
+repository, API trigger, no schedule of its own). The session resolves
+the conflict by reading what the conflicting code means — or diagnoses
+and fixes the test/build failure — pushes, re-dispatches fork-build,
+and confirms the release, reporting on its issue and closing the
+failure issue. If the session cannot fix it either, it leaves the state
+on the failure issue and Muse's daily check reports it to the owner.
+A human is needed only after that point.
+
+Fork invariants every rebase must keep (the fork-build gate tests
+enforce the first three):
 
 - the `psd` / `psb` / `ai` exclusion on the grid design route in
   `crates/app/src/media.rs` (`MediaKey::at`), with the preview pane and
   Quick Look untouched;
 - `release.toml` naming `kyto64/Arke` and the fork's minisign public key
   in `crates/app/src/update_sig.rs`;
-- the fork regression tests above, adjusted only when upstream changes
-  make an assertion factually wrong (with the reason recorded).
+- the fork regression tests — in `crates/app/src/tests/thumbnails.rs`,
+  `design_files_show_the_thumbnail_they_carry` (psd/psb/ai keep their
+  type icon in the grid, a PNG still gets its thumbnail) and
+  `design_files_still_preview_the_thumbnail_they_carry` (the preview
+  pane and Quick Look still show a design file's thumbnail); in
+  `crates/app/src/tests/source_checks.rs`,
+  `fork_patch_and_update_target_stay_in_place` (preview path untouched,
+  update target and key still the fork's) and
+  `fork_version_stays_in_the_forks_reserved_range` (the workspace
+  version is the mapped fork version, and the changelogs' newest
+  section agrees) — adjusted only when upstream changes make an
+  assertion factually wrong (with the reason recorded);
+- the fork version staying in the reserved range (scheme above).
 
-A human is needed only when an issue appears here:
-
-- "fork-build is failing" — a test, the signing check, the build or the
-  publish failed and nothing was published by that run.
-- A tracking session reporting it is stuck (a conflict it cannot resolve
-  by meaning, or a test failure it cannot attribute) — see the manual
-  procedure below.
-
-### Manual procedure (fallback, and what the tracking session does)
+### Manual procedure (fallback, and what the exception session does)
 
 ```sh
 git fetch upstream --tags        # upstream = https://github.com/Koimsurai/Arke.git
-git checkout psd-icon
+git checkout fork
 git rebase v<new-version>        # e.g. git rebase v0.14.0
 ```
 
-Conflicts, if any, are expected only around the design-thumbnail block in
-`crates/app/src/media.rs` and the `design_files_show_the_thumbnail_they_carry`
-test in `crates/app/src/tests/thumbnails.rs`; keep the `psd` / `psb` / `ai`
+Conflicts, if any, are expected only around the design-thumbnail block
+in `crates/app/src/media.rs` and the
+`design_files_show_the_thumbnail_they_carry` test in
+`crates/app/src/tests/thumbnails.rs`; keep the `psd` / `psb` / `ai`
 exclusion and keep that test's expected thumbnails empty. Also keep the
-fork's `release.toml` repo and the fork key in `update_sig.rs` if upstream
-changes either file.
-After rebasing, set the fork version in `Cargo.toml` by the scheme above
-(mapped upstream base, bumped past the previous fork release if needed),
-add the matching changelog sections, and commit that as the release commit.
-Then force-push the branch and run the **fork-build** workflow again; it
-publishes a signed release of the new version, and installed copies update
-themselves from it:
+fork's `release.toml` repo and the fork key in `update_sig.rs` if
+upstream changes either file.
+After rebasing, set the fork version in `Cargo.toml` by the scheme
+above (mapped upstream base, bumped past the previous fork release if
+needed), add the matching changelog sections, and commit that as the
+release commit. Then force-push the branch and run the **fork-build**
+workflow again; it publishes a signed release of the new version, and
+installed copies update themselves from it:
 
 ```sh
-git push --force-with-lease origin psd-icon
+git push --force-with-lease origin fork
 ```
