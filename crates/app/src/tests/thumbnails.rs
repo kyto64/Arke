@@ -895,11 +895,21 @@ fn design_files_still_preview_the_thumbnail_they_carry(cx: &mut TestAppContext) 
     cx.simulate_keystrokes("down");
     wait_until_app(cx, &view, "logo.ai previewed", shows_picture("logo.ai"));
     cx.simulate_keystrokes("down");
-    wait_until_app(cx, &view, "poster.psd previewed", shows_picture("poster.psd"));
+    wait_until_app(
+        cx,
+        &view,
+        "poster.psd previewed",
+        shows_picture("poster.psd"),
+    );
     // Quick Look reads the same preview store: the picture stays.
     cx.simulate_keystrokes("space");
     assert!(view.update(cx, |v, _| v.quick_look.open));
-    wait_until_app(cx, &view, "poster.psd in Quick Look", shows_picture("poster.psd"));
+    wait_until_app(
+        cx,
+        &view,
+        "poster.psd in Quick Look",
+        shows_picture("poster.psd"),
+    );
 }
 
 /// Songs get the cover art they hold, from the same host as video frames; one without keeps its
