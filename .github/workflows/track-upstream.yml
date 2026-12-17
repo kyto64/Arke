@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: fork
-          fetch-depth: 0
+          fetch-depth: 0 # zizmor: ignore[artipacked] this job pushes the rebased branch; nothing is uploaded from it
       - name: detect, rebase, bump the fork version and dispatch fork-build
         shell: bash
         env:
@@ -256,7 +256,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           title="track-upstream is failing"
-          body="track-upstream run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} failed (branch ${{ github.ref_name }}, commit ${{ github.sha }}). See the run log for the failing step. A rebase conflict does not fail this run (it opens its own issue instead), so this means the automation itself broke."
+          body="track-upstream run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed (branch $GITHUB_REF_NAME, commit $GITHUB_SHA). See the run log for the failing step. A rebase conflict does not fail this run (it opens its own issue instead), so this means the automation itself broke."
           if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -qx 0; then
             gh issue create --title "$title" --body "$body"
           else

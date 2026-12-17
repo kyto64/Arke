@@ -20,9 +20,8 @@ name: fork-build
 on:
   workflow_dispatch:
 
-permissions:
-  contents: write
-  issues: write
+# Granted per job below (zizmor excessive-permissions).
+permissions: {}
 
 # Two runs at once could both pick the same next version.
 concurrency:
@@ -32,6 +31,9 @@ concurrency:
 jobs:
   version:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # pushes the version bump
+      issues: write # the failure issue
     outputs:
       sha: ${{ steps.next.outputs.sha }}
       version: ${{ steps.next.outputs.version }}
@@ -39,7 +41,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.ref_name }}
-          fetch-depth: 0
+          fetch-depth: 0 # zizmor: ignore[artipacked] this job pushes the version bump; nothing is uploaded from it
       - name: move on to the next fork version if this one is released already
         id: next
         shell: bash
@@ -108,16 +110,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           title="fork-build is failing"
-          body="fork-build run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} failed while choosing the version to publish (branch ${{ github.ref_name }}, commit ${{ github.sha }}). Nothing was published by that run. See the run log of the version job."
-          if gh issue list --repo "${{ github.repository }}" --state open --search "$title in:title" --json number --jq 'length' | grep -qx 0; then
-            gh issue create --repo "${{ github.repository }}" --title "$title" --body "$body"
+          body="fork-build run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed while choosing the version to publish (branch $GITHUB_REF_NAME, commit $GITHUB_SHA). Nothing was published by that run. See the run log of the version job."
+          if gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$title in:title" --json number --jq 'length' | grep -qx 0; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
           else
-            gh issue list --repo "${{ github.repository }}" --state open --search "$title in:title" --json number --jq '.[0].number' | xargs -I{} gh issue comment --repo "${{ github.repository }}" {} --body "$body"
+            gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$title in:title" --json number --jq '.[0].number' | xargs -I{} gh issue comment --repo "$GITHUB_REPOSITORY" {} --body "$body"
           fi
 
   build:
     needs: version
     runs-on: windows-latest
+    permissions:
+      contents: write # publishes the release
+      issues: write # the failure issue
     steps:
       # The commit the version job chose: the branch head, or the version
       # bump it pushed on top of it.
@@ -135,7 +140,7 @@ jobs:
       # The installer (installer/arke.iss) needs Inno Setup 6.7.4 or later (#406);
       # the upstream composite action installs a pinned, hash-checked copy.
       - name: install Inno Setup
-        uses: ./.github/actions/install-inno-setup
+        uses: ./.github/actions/install-inno-setup # zizmor: ignore[self-repository] actionlint does not accept $/ yet; the checkout above is this commit
       # Fail fast if the secret doesn't match the public key built into the app.
       - name: check signing key
         shell: bash
@@ -166,9 +171,10 @@ jobs:
           ARKE_REQUIRE_SETUP: "1"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          echo "publishing fork version ${{ needs.version.outputs.version }}"
-          cargo xtask publish stable --arch x64
+          echo "publishing fork version $VERSION"
+          cargo xtask publish stable --arch x64 # zizmor: ignore[use-trusted-publishing] publishes a GitHub release, not a package index
           ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -195,9 +201,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.version.outputs.sha }}
         run: |
           title="fork-build is failing"
-          body="fork-build run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} failed (branch ${{ github.ref_name }}, commit ${{ needs.version.outputs.sha }}). Nothing was published by that run. See the run log for the failing step."
+          body="fork-build run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed (branch $GITHUB_REF_NAME, commit $SHA). Nothing was published by that run. See the run log for the failing step."
           if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -qx 0; then
             gh issue create --title "$title" --body "$body"
           else
