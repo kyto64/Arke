@@ -20,7 +20,7 @@ use minisign_verify::{PublicKey, Signature};
 /// Arke's update keys (minisign public keys). While a key is being replaced, the old and the new
 /// one are both here for a few releases.
 ///
-/// Fork patch (kyto64/Arke, psd-icon): this is the fork's own update key, not upstream's.
+/// Fork patch (kyto64/Arke, fork): this is the fork's own update key, not upstream's.
 /// The matching secret key is held only as the fork repository's MINISIGN_SECRET_KEY
 /// Actions secret; releases published by the fork-build workflow are signed with it,
 /// and `release.toml` points update checks at the fork's releases.

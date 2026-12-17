@@ -1052,7 +1052,7 @@ fn design_files_show_the_thumbnail_they_carry(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\art365"));
 
     cx.simulate_keystrokes("ctrl-shift-2");
-    // Fork patch (psd-icon): poster.psd, print.psb and logo.ai keep their type icons in
+    // Fork patch (fork): poster.psd, print.psb and logo.ai keep their type icons in
     // the grid, so no design file loads a thumbnail here; the PNG beside them still does.
     let expected = vec![(PathBuf::from(r"C:\art365\photo.png"), MediaKind::Thumbnail)];
     let px = view.update(cx, |v, _| v.thumbnail_px());
@@ -1152,7 +1152,7 @@ fn design_files_without_a_thumbnail_ask_their_provider(cx: &mut TestAppContext) 
     );
 }
 
-/// Fork check (kyto64/Arke, psd-icon): the grid exclusion above must not leak into the
+/// Fork check (kyto64/Arke, fork): the grid exclusion above must not leak into the
 /// preview. The preview pane and Quick Look go through `explorer::preview`, not through
 /// the grid's media keys, and still show the thumbnail a design file carries (#365) —
 /// for a Photoshop file and an Illustrator file alike.
