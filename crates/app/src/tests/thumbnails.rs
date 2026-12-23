@@ -1084,6 +1084,8 @@ fn design_files_show_the_thumbnail_they_carry(cx: &mut TestAppContext) {
 
 /// A design file with no thumbnail of its own asks the provider Windows has for its type, once
 /// (#1567); one with its own never does, and a refusal leaves the type's icon and isn't asked again.
+/// Fork patch (kyto64/Arke, fork): that is upstream's grid. Here psd/psb/ai keep their type icon, so
+/// their provider is never asked and none of them shows a picture.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn design_files_without_a_thumbnail_ask_their_provider(cx: &mut TestAppContext) {
@@ -1108,40 +1110,21 @@ fn design_files_without_a_thumbnail_ask_their_provider(cx: &mut TestAppContext) 
     wait_until(cx, &view, "load", loaded(r"C:\art1567"));
 
     cx.simulate_keystrokes("ctrl-shift-2");
-    let expected = vec![
-        (PathBuf::from(r"C:\art1567\plain.ai"), MediaKind::Video),
-        (
-            PathBuf::from(r"C:\art1567\poster.psd"),
-            MediaKind::Thumbnail,
-        ),
-    ];
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while loaded_media(&view, cx) != expected || shell.video_thumbs.lock().len() < 2 {
-        assert!(
-            Instant::now() < deadline,
-            "{:?} {:?}",
-            loaded_media(&view, cx),
-            shell.video_thumbs.lock()
-        );
+    // Drawn on well past the probe's answers: nothing is asked.
+    for _ in 0..100 {
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
-    // Drawn on again: nothing is asked twice.
-    for _ in 0..20 {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let mut asked = shell.video_thumbs.lock().clone();
-    asked.sort();
-    assert_eq!(
-        asked,
-        [
-            PathBuf::from(r"C:\art1567\broken.psd"),
-            PathBuf::from(r"C:\art1567\plain.ai"),
-        ],
-        "the file with its own thumbnail is never asked for, the others once"
+    assert!(
+        shell.video_thumbs.lock().is_empty(),
+        "no provider is asked for a design file: {:?}",
+        shell.video_thumbs.lock()
+    );
+    assert!(
+        loaded_media(&view, cx).is_empty(),
+        "no design file shows a picture: {:?}",
+        loaded_media(&view, cx)
     );
 }
 

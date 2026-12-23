@@ -2877,8 +2877,13 @@ fn fork_patch_and_update_target_stay_in_place() {
         std::fs::read_to_string(path).unwrap_or_else(|_| panic!("reading {}", path.display()))
     };
     let media = read(&app.join("src/media.rs"));
-    assert!(
-        media.contains("!matches!(entry.extension(), \"psd\" | \"psb\" | \"ai\")"),
+    // Twice in `MediaKey::at`: the thumbnail the file carries, and the one Windows' provider for
+    // its type makes (upstream v0.14.2, #1567).
+    assert_eq!(
+        media
+            .matches("!matches!(entry.extension(), \"psd\" | \"psb\" | \"ai\")")
+            .count(),
+        2,
         "fork: the grid design-thumbnail exclusion (psd/psb/ai) is missing in media.rs"
     );
     let preview = read(&app.join("src/explorer/preview/load.rs"));
