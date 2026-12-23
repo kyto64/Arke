@@ -7,11 +7,18 @@
 #   regression-test gate decides whether the signed release is published.
 #   Installed copies then update themselves from the fork's releases.
 #
+# Both versions compared — upstream's newest and the one the fork is based
+# on — come from the upstream repository's tags only, kept apart from this
+# repository's in refs/upstream-tags/. The fork's own release tags
+# (v0.1xx.z) must never take part: they sort above every upstream version,
+# so the fork would look ahead of upstream for good (issue #9).
+#
 # The rebase is plain `git rebase`. The only conflicts ever resolved
 # mechanically are in the files whose version-owned parts this workflow
-# rewrites itself right after the rebase: Cargo.toml's version line
-# (resolved to the upstream side, then overwritten with the fork version)
-# and the three changelogs (both sides of a conflicting hunk are kept,
+# rewrites itself right after the rebase: Cargo.toml's version line and
+# the version lines of Arke's own crates in Cargo.lock (resolved to the
+# upstream side, then overwritten with the fork version) and the three
+# changelogs (both sides of a conflicting hunk are kept,
 # then the new fork section is prepended). A conflict anywhere else
 # aborts the rebase untouched and opens a failure issue
 # ("Arke 追従失敗: v…（競合）"); a fork-build failure opens
@@ -50,8 +57,8 @@ jobs:
 
           # --- helpers ---------------------------------------------------
           # Resolve a changelog conflict by keeping both sides of every
-          # hunk (upstream's new section and the fork's section both
-          # survive; lines shared by both sides are kept once).
+          # hunk (upstream's new sections and the fork's section both
+          # survive, whole; a version section on both sides is kept once).
           cat > "$tmp/resolve_changelog.py" <<'PY'
           import sys
           path = sys.argv[1]
@@ -80,16 +87,26 @@ jobs:
                       sys.exit(1)
                   i += 1  # >>>>>>>
                   out.extend(ours)
-                  seen = set(ours)
-                  out.extend(l for l in theirs if l not in seen)
+                  seen, take = set(ours), None
+                  for l in theirs:
+                      if l.startswith("## "):
+                          take = l not in seen
+                          if take and out and out[-1]:
+                              out.append("")
+                      # Before the first heading: the rest of a section
+                      # that began above the hunk, kept line by line.
+                      if take if take is not None else l not in seen:
+                          out.append(l)
               else:
                   out.append(lines[i]); i += 1
           open(path, "w", encoding="utf-8").write("\n".join(out))
           PY
 
-          # Resolve a Cargo.toml conflict only if every conflicting line
-          # is a version line; keep the upstream side (the fork version is
-          # written over it right after the rebase anyway).
+          # Resolve a Cargo.toml or Cargo.lock conflict only if every
+          # conflicting line is a version line (in Cargo.lock: of one of
+          # Arke's own crates, never of a dependency); keep the upstream
+          # side (the fork version is written over it right after the
+          # rebase anyway).
           cat > "$tmp/resolve_cargo.py" <<'PY'
           import re, sys
           path = sys.argv[1]
@@ -98,6 +115,8 @@ jobs:
           except OSError:
               sys.exit(1)
           ver = re.compile(r"^\s*version\s*=")
+          lock = path.endswith("Cargo.lock")
+          own = re.compile(r'^name = "arke-[a-z-]+"$')
           out, i, n = [], 0, len(lines)
           while i < n:
               if lines[i].startswith("<<<<<<<"):
@@ -119,6 +138,8 @@ jobs:
                       sys.exit(1)
                   i += 1  # >>>>>>>
                   if not all(ver.match(l) for l in ours + theirs):
+                      sys.exit(1)
+                  if lock and not (len(ours) == len(theirs) == 1 and out and own.match(out[-1])):
                       sys.exit(1)
                   out.extend(ours)
               else:
@@ -142,17 +163,22 @@ jobs:
           }
 
           # --- detect ----------------------------------------------------
-          latest=$(git ls-remote --tags "$upstream_url" \
-            | grep -oP 'refs/tags/v\d+\.\d+\.\d+$' | sed 's|refs/tags/v||' | sort -V | tail -1)
-          base=$(git tag --merged HEAD | grep -oP '^v\d+\.\d+\.\d+$' | sed 's|^v||' | sort -V | tail -1)
-          echo "upstream latest: $latest / fork base: $base"
+          # Upstream's tags go to a namespace of their own: refs/tags holds
+          # the fork's release tags too (see the top of this file).
+          if ! git fetch --no-tags "$upstream_url" "+refs/tags/v*:refs/upstream-tags/v*"; then
+            echo "could not fetch upstream's tags"; exit 1
+          fi
+          newest_stable() { # reads tag names, prints the newest X.Y.Z
+            grep -oP '^v\K\d+\.\d+\.\d+$' | sort -V | tail -1
+          }
+          latest=$(git for-each-ref --format='%(refname:lstrip=2)' refs/upstream-tags | newest_stable || true)
+          base=$(git for-each-ref --merged HEAD --format='%(refname:lstrip=2)' refs/upstream-tags | newest_stable || true)
+          echo "upstream latest: ${latest:-none} / fork base: ${base:-none}"
+          if [ -z "$latest" ] || [ -z "$base" ]; then
+            echo "could not tell upstream's newest version or the fork's base"; exit 1
+          fi
           if [ "$latest" = "$base" ]; then
             echo "fork base is current: nothing to do"
-            exit 0
-          fi
-          newest=$(printf '%s\n%s\n' "$base" "$latest" | sort -V | tail -1)
-          if [ "$newest" != "$latest" ]; then
-            echo "fork base $base is ahead of upstream latest $latest: nothing to do"
             exit 0
           fi
 
@@ -181,8 +207,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           old_head=$(git rev-parse HEAD)
-          git fetch "$upstream_url" "+refs/tags/v$latest:refs/tags/v$latest"
-          git rebase "v$latest" || true
+          new_base="refs/upstream-tags/v$latest"
+          old_base="refs/upstream-tags/v$base"
+          git rebase "$new_base" || true
           gd=$(git rev-parse --git-dir)
           attempts=0
           while [ -d "$gd/rebase-merge" ] || [ -d "$gd/rebase-apply" ]; do
@@ -194,7 +221,7 @@ jobs:
             else
               for f in "${conflicted[@]}"; do
                 case "$f" in
-                  Cargo.toml) python3 "$tmp/resolve_cargo.py" "$f" || resolvable=0 ;;
+                  Cargo.toml|Cargo.lock) python3 "$tmp/resolve_cargo.py" "$f" || resolvable=0 ;;
                   CHANGELOG.md|CHANGELOG.zh-TW.md|CHANGELOG.zh-CN.md)
                     python3 "$tmp/resolve_changelog.py" "$f" || resolvable=0 ;;
                   *) resolvable=0 ;;
@@ -218,13 +245,13 @@ jobs:
                 for f in "${conflicted[@]}"; do
                   echo "### $f"
                   echo "Upstream commits v$base..v$latest touching it:"
-                  git log --oneline "v$base..v$latest" -- "$f" | head -10 | sed 's/^/- /' || true
+                  git log --oneline "$old_base..$new_base" -- "$f" | head -10 | sed 's/^/- /' || true
                   echo "Fork commits v$base..HEAD touching it:"
-                  git log --oneline "v$base..$old_head" -- "$f" | head -10 | sed 's/^/- /' || true
+                  git log --oneline "$old_base..$old_head" -- "$f" | head -10 | sed 's/^/- /' || true
                   echo
                 done
                 echo "Fork commits being replayed (v$base..$old_head):"
-                git log --oneline "v$base..$old_head" | head -30 | sed 's/^/- /'
+                git log --oneline "$old_base..$old_head" | head -30 | sed 's/^/- /'
                 echo
                 echo "Next step: a Claude Code session (the Arke 開発 routine) is dispatched from this issue by Muse's daily check to resolve the conflict by meaning and finish the follow-up. Do not resolve it by guessing."
               } > "$tmp/conflict-body.md"
@@ -236,7 +263,7 @@ jobs:
             git add -- "${conflicted[@]}"
             GIT_EDITOR=true git rebase --continue || true
           done
-          if ! git merge-base --is-ancestor "v$latest" HEAD; then
+          if ! git merge-base --is-ancestor "$new_base" HEAD; then
             echo "rebase did not complete onto v$latest"
             exit 1
           fi
