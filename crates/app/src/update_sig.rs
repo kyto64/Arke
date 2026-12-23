@@ -21,9 +21,6 @@ use minisign_verify::{PublicKey, Signature};
 /// one are both here for a few releases.
 ///
 /// Fork patch (kyto64/Arke, fork): this is the fork's own update key, not upstream's.
-/// The matching secret key is held only as the fork repository's MINISIGN_SECRET_KEY
-/// Actions secret; releases published by the fork-build workflow are signed with it,
-/// and `release.toml` points update checks at the fork's releases.
 const KEYS: [&str; 1] = ["RWTz5nROBN0tybRHrcVXL/+LqdXZR426Y5c0zc27H7rHgUCiZ7kblITI"];
 
 /// Why a download wasn't accepted.
