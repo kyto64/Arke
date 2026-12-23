@@ -1,20 +1,6 @@
-# Fork build & release (kyto64/Arke, fork branch): builds the Windows x64
-# installer (arke-<version>-setup.exe) and publishes it as a signed GitHub
-# Release on this fork, so installed copies can auto-update from the fork
-# (release.toml points at kyto64/Arke and update_sig.rs holds the fork's own
-# minisign public key; the matching secret is the MINISIGN_SECRET_KEY repo
-# secret). Run manually from the Actions tab (workflow_dispatch).
-# The upstream release.yml is not used; this reuses its build steps and
-# `cargo xtask publish` without the upstream publish job's other-arch builds.
-#
-# A version is published once. If the Release for the version on the branch
-# exists already (a re-run, issue #6), this run does not try that version
-# again: the `version` job moves the fork version on to the smallest version
-# above every existing fork Release (normally the patch + 1), commits that the
-# way track-upstream does (`release(fork):` — Cargo.toml and the top section
-# of the three changelogs, via .github/scripts/fork_bump_version.py), pushes
-# it to the branch, and the build job builds, gates, signs and publishes that
-# commit. Existing Releases are never touched.
+# Builds, signs and publishes the fork's Windows x64 release from the fork branch.
+# Started by track-upstream, or by hand from the Actions tab. What is published
+# and what is never touched is agreed in FORK.md, "Releases".
 name: fork-build
 
 on:
@@ -147,12 +133,8 @@ jobs:
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
         run: cargo xtask sign-check
-      # Gate: the fork's regression tests must pass before anything is published.
-      # They cover the grid exclusion (psd/psb/ai keep their type icon, a PNG still
-      # gets its thumbnail), the preview pane and Quick Look still showing a design
-      # file's thumbnail, the fork's update target and key surviving in the source
-      # (see tests/source_checks.rs), and the version staying in the fork's
-      # reserved range (X.(Y+100).Z), and publish staying idempotent (issue #4).
+      # Gate: these must pass before anything is published. What each one guards is
+      # said at the test.
       - name: fork regression tests
         shell: bash
         run: |

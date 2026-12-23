@@ -1,177 +1,146 @@
-# Fork notes: kyto64/Arke (fork)
+# Fork notes: kyto64/Arke
 
 A personal fork of [Koimsurai/Arke](https://github.com/Koimsurai/Arke) (AGPL-3.0),
-kept public so the source of the modified build is available, as the license asks.
+public so that the source of the modified build is available, as the license asks.
 
-## What is different
-
-On branch `fork` (the default branch), currently based on upstream tag `v0.13.2`:
-
-- In the icons/grid view, Photoshop files (`.psd`, `.psb`) and Illustrator
-  files (`.ai`) show their type icon instead of the thumbnail embedded in the
-  file, as in File Explorer. This makes a design file easy to tell apart from
-  the PNG exported from it when both sit in one folder with the same name.
-  (`.psd` / `.psb` since fork 0.13.2, `.ai` added in fork 0.113.2.)
-  Only the grid thumbnail route is changed (`crates/app/src/media.rs`,
-  `MediaKey::at`). The preview pane and Quick Look still show the file's
-  content, and `.epub` thumbnails are unchanged.
-- Auto-update stays on, but follows this fork: `release.toml` names
-  `kyto64/Arke` as the releases repository, and `crates/app/src/update_sig.rs`
-  holds the fork's own minisign public key instead of upstream's. The matching
-  secret key exists only as this repository's `MINISIGN_SECRET_KEY` Actions
-  secret (never commit it). Releases published here are signed with it, so a
-  copy installed from this fork updates itself from this fork — and cannot
-  install upstream's builds, or vice versa.
-
-## Version numbers (fork scheme)
-
-The updater (`crates/app/src/update.rs`) compares plain semver triples only:
-a pre-release suffix makes a release invisible to stable installs (different
-channel), and build metadata (`+...`) is parsed away, so neither can mark a
-fork-only release. A fork release therefore needs a triple that is (a) higher
-than every installed fork build and (b) never equal to an upstream version,
-or following upstream breaks (an upstream rebase released under the same
-number would not be offered, and the tag name would collide).
-
-Fork versions live in a reserved range: upstream `X.Y.Z` maps to
-`X.(Y+100).Z` — e.g. upstream 0.13.2 → fork 0.113.2. (The first fork release,
-before this scheme, was plain 0.13.2.) A fork version must be strictly
-greater than both the mapped upstream base and the previous fork release;
-if it is not (a fork-only respin on the same base), bump the last component
-until it is. Upstream will not plausibly reach minor+100 before 1.0, so fork
-tags (`v0.113.2`, ...) never collide with upstream tags, and installed copies
-always see the next fork release as newer. The version lives in `Cargo.toml`
-(`[workspace.package] version`); set it as part of the release commit, with a
-matching section at the top of all three `CHANGELOG*.md` files.
-
-## Building and releasing
-
-GitHub Actions → **fork-build** → Run workflow (on branch `fork`).
-It builds the Windows x64 installer, signs every file with the fork key
-(`cargo xtask publish`), and publishes a GitHub Release on this fork.
-The setup exe is also attached to the run as the artifact
-`arke-fork-setup-x64` (the portable exe as `arke-fork-portable-x64`).
-The upstream `release.yml` is not used.
-
-## Installing / distribution notes
-
-- Distribute the **setup exe** (`arke-<version>-setup.exe`, from this fork's
-  Releases): run it and follow the installer, like the official build
-  (per-user install, Start menu entry, listed under Settings → Apps).
-  Settings are kept in `%APPDATA%\Arke` and are shared with the official
-  build, so an existing official install's settings carry over.
-- Leave automatic update checks **on**: the installed copy checks this fork's
-  releases and verifies them with the fork's key. A new fork release (below)
-  is picked up and installed by Arke itself.
-
-## Following upstream (automated; Claude only for exceptions)
-
-Day to day there is nothing to do, and the normal path involves no
-Claude at all:
-
-```
-upstream Koimsurai/Arke releases vX.Y.Z
-        |
-        v
-track-upstream (GitHub Actions, daily)
-  1. detects the new stable tag, comparing upstream's own tags only —
-     never this fork's v0.1xx.z release tags, which sort above them all
-     (no new tag -> no-op; the fork release for the mapped version
-     already exists -> no-op)
-  2. rebases branch `fork` onto the tag
-  3. sets the fork version mechanically (scheme above): Cargo.toml,
-     Cargo.lock and a new top section in all three CHANGELOG*.md, as a
-     `release(fork):` commit
-  4. pushes with --force-with-lease and dispatches fork-build
-        |
-        v
-fork-build (GitHub Actions)
-  5. if the branch's version is released already (a re-run), moves on
-     to the next fork version (above every existing release, normally
-     patch + 1) with the same kind of `release(fork):` commit, pushed
-     to the branch; existing releases are never touched
-  6. runs the fork regression tests (below); only if they pass:
-  7. builds, signs and publishes the GitHub Release
-        |
-        v
-installed copies update themselves from this fork's releases
-```
-
-The rebase in step 2 is a plain `git rebase`. The only conflicts it
-ever resolves mechanically are in the files whose version-owned parts
-step 3 rewrites anyway: `Cargo.toml`'s version line and the version
-lines of Arke's own crates in `Cargo.lock` (kept from the upstream side,
-then overwritten; a dependency's version is never resolved this way) and
-the three changelogs (both sides of a conflicting hunk are kept, then
-the new section is prepended).
-
-### Exceptions (this is where Claude comes in)
-
-- A rebase conflict anywhere else: track-upstream aborts the rebase
-  untouched, pushes nothing, and opens an issue titled
-  "Arke 追従失敗: v…（競合）" listing the conflicted files and what
-  changed on each side.
-- A fork-build failure (a regression test, the signing check, the
-  build, the publish): fork-build opens "fork-build is failing"
-  (or comments on it if already open). Nothing was published.
-- A track-upstream failure itself opens "track-upstream is failing".
-
-Muse (fleet head) runs a daily check that watches those issues. When
-one is open and no session is already on it, Muse writes a
-self-contained exception-handling instruction on a new issue and fires
-a Claude Code session (the "Arke 開発" routine bound to this
-repository, API trigger, no schedule of its own). The session resolves
-the conflict by reading what the conflicting code means — or diagnoses
-and fixes the test/build failure — pushes, re-dispatches fork-build,
-and confirms the release, reporting on its issue and closing the
-failure issue. If the session cannot fix it either, it leaves the state
-on the failure issue and Muse's daily check reports it to the owner.
-A human is needed only after that point.
-
-Fork invariants every rebase must keep (the fork-build gate tests
-enforce the first three):
-
-- the `psd` / `psb` / `ai` exclusion on the grid design route in
-  `crates/app/src/media.rs` (`MediaKey::at`), with the preview pane and
-  Quick Look untouched;
-- `release.toml` naming `kyto64/Arke` and the fork's minisign public key
-  in `crates/app/src/update_sig.rs`;
-- the fork regression tests — in `crates/app/src/tests/thumbnails.rs`,
-  `design_files_show_the_thumbnail_they_carry` (psd/psb/ai keep their
-  type icon in the grid, a PNG still gets its thumbnail) and
-  `design_files_still_preview_the_thumbnail_they_carry` (the preview
-  pane and Quick Look still show a design file's thumbnail); in
-  `crates/app/src/tests/source_checks.rs`,
-  `fork_patch_and_update_target_stay_in_place` (preview path untouched,
-  update target and key still the fork's) and
-  `fork_version_stays_in_the_forks_reserved_range` (the workspace
-  version is the mapped fork version, and the changelogs' newest
-  section agrees) — adjusted only when upstream changes make an
-  assertion factually wrong (with the reason recorded);
-- the fork version staying in the reserved range (scheme above).
-
-### Manual procedure (fallback, and what the exception session does)
+This file holds what the code can't tell: what was agreed, why, and what must not
+change. How things work is in the code, the tests and the workflows named here. For
+the fork's whole difference from upstream:
 
 ```sh
-git fetch upstream --tags        # upstream = https://github.com/Koimsurai/Arke.git
-git checkout fork
-git rebase v<new-version>        # e.g. git rebase v0.14.0
+git fetch https://github.com/Koimsurai/Arke.git main
+git diff FETCH_HEAD...fork
 ```
 
-Conflicts, if any, are expected only around the design-thumbnail block
-in `crates/app/src/media.rs` and the
-`design_files_show_the_thumbnail_they_carry` test in
-`crates/app/src/tests/thumbnails.rs`; keep the `psd` / `psb` / `ai`
-exclusion and keep that test's expected thumbnails empty. Also keep the
-fork's `release.toml` repo and the fork key in `update_sig.rs` if
-upstream changes either file.
-After rebasing, set the fork version in `Cargo.toml` by the scheme
-above (mapped upstream base, bumped past the previous fork release if
-needed), add the matching changelog sections, and commit that as the
-release commit. Then force-push the branch and run the **fork-build**
-workflow again; it publishes a signed release of the new version, and
-installed copies update themselves from it:
+## What is different, and why
 
-```sh
-git push --force-with-lease origin fork
-```
+**Design files keep their type icon.** Photoshop (`.psd`, `.psb`) and Illustrator
+(`.ai`) files show the icon of their type, not a picture of their content, so that a
+design file can be told apart from the PNG exported from it when both sit in one
+folder under the same name. Upstream shows the picture on purpose and has no setting
+per file type, which is why this is a fork and not a request to upstream.
+
+- It applies to the icons/grid view, the image shown while dragging, and the recycle
+  bin's list. All three get their picture from `MediaKey::at`
+  (`crates/app/src/media.rs`).
+- The preview pane and Quick Look are not changed: they still show the content.
+- Other types are not changed, `.epub` and the PNG next to the design file included.
+- What counts is the result, not the place in the code: if upstream adds another way
+  for these types to get a picture in one of these three places, it is excluded too.
+
+**Updates come from this fork.** `release.toml` names this repository, and
+`crates/app/src/update_sig.rs` holds the fork's own public key. A copy installed from
+here updates itself from here, and can't install upstream's builds as an update, nor
+the other way round.
+
+**Publishing never replaces a file** (`cargo xtask publish`, `tools/xtask`). See
+"Releases".
+
+## Version numbers
+
+Upstream `X.Y.Z` is released here as `X.(Y+100).Z`: 0.13.2 became 0.113.2. If that
+version is taken, the last number goes up until it is above every fork release.
+
+- The updater only orders plain `X.Y.Z` versions within a channel. A pre-release
+  suffix would put a release in another channel, and build metadata is ignored, so
+  neither can mark a fork release.
+- A fork version must be above every fork release before it, or installed copies are
+  not offered it. It must never equal an upstream version, or the tags collide.
+- The range assumes that upstream doesn't reach minor version 100.
+- The fork's tags sort above all of upstream's. Anything that asks for upstream's
+  version must read upstream's tags only.
+
+`.github/scripts/fork_bump_version.py` sets the version everywhere it is written.
+
+## Releases
+
+- Only Windows x64 is published.
+- Nothing is published unless the fork's regression tests pass (the gate in
+  `.github/workflows/fork-build.yml`).
+- A published release is never changed: no file replaced, added or removed. Someone
+  may have it already. (A release still in draft, from a run that stopped halfway, is
+  completed.)
+- Running fork-build again for a version that is out therefore moves the branch on to the
+  next version by itself and publishes that. Windows builds are not reproducible: the same version built again comes out
+  with other bytes.
+- For the same reason, `cargo xtask publish` stops when a release has a file of the
+  same name with other bytes. That guard is not to be weakened to make a run pass.
+- Upstream's `release.yml` is not used.
+
+### Installing
+
+- The setup exe is what is handed out. Automatic update checks stay on: that is how
+  new versions arrive.
+- The installer has the same identity (`AppId`) as upstream's, so Windows takes the
+  fork and the official Arke for one app. They can't be installed side by side: one
+  installs over the other. Settings are shared and carry over.
+
+### The signing key
+
+The secret key is never committed, and where it is kept is not written down here.
+
+- **Replacing it**: first publish a release, signed with the old key, that has both
+  public keys built in (`KEYS` in `update_sig.rs` takes several). Sign with the new key
+  only after installed copies have that release, and drop the old public key some
+  releases later. A copy that skipped the release with both keys must be installed
+  again by hand.
+- **If it is lost**: installed copies accept nothing signed with another key, so
+  updates can't bring them a new one. Make a new key, publish a release with it, and
+  install that by hand on every machine. The signature check is not to be bypassed.
+
+## Following upstream
+
+`track-upstream` runs daily and follows upstream's newest stable tag; `fork-build`
+publishes the result; installed copies update themselves. The normal path needs neither
+Claude nor a person.
+
+The branch `fork` is rebased and force-pushed each time. Work goes straight to it, without
+pull requests.
+
+**What may be resolved mechanically**: only conflicts in what the version step rewrites
+right afterwards, that is, the version line in `Cargo.toml`, the version lines of Arke's
+own crates in `Cargo.lock` (never a dependency's), and the three changelogs. Any other
+conflict is resolved by reading what both sides mean, never by guessing.
+
+### When it fails
+
+Not having caught up with upstream's newest tag is a failure, and a failure opens an
+issue:
+
+| Issue | Meaning |
+|---|---|
+| `Arke 追従失敗: v…（競合）` | A conflict that needs reading. Nothing was pushed. |
+| `track-upstream is failing` | The fork has not caught up for any other reason, which the issue gives. |
+| `fork-build is failing` | A test, the signing check, the build or publishing failed. |
+
+Muse, the owner's coordinating agent, checks for these issues daily and starts a Claude Code session (the "Arke 開発"
+routine) with instructions on an issue. The session fixes the cause, pushes, runs
+fork-build, confirms the release and closes the failure issue. If it can't, it writes
+down where things stand, and Muse takes it to the owner. The routine is also used for
+other work on this repository.
+
+After a rebase by hand, set the version with `fork_bump_version.py`, push with
+`--force-with-lease`, and start fork-build on `fork` by hand: track-upstream only does
+these for a rebase of its own.
+
+**Not detected**: GitHub Actions itself not running. No workflow can report that, and it
+is rare enough to accept. GitHub can disable workflows on a fork while the settings and
+the API still say they are enabled; starting one then fails with
+`Actions has been disabled for this repository`. The button to enable them again is on
+the Actions tab.
+
+### What every rebase must keep
+
+- Everything under "What is different" and the version range.
+- The fork's regression tests: the ones fork-build's gate runs. An expectation is
+  changed only when upstream made it factually wrong, with the reason recorded.
+
+## What not to do
+
+- Don't change upstream's files or documents beyond what the differences above need. Each such
+  change is a conflict waiting for the next rebase. Fork-only text and scripts go in
+  files of the fork's own.
+- Don't turn off upstream's scheduled `ci` to silence it. It passes here too; what it finds is
+  fixed.
+- Don't keep a map of the code or of the difference in a document. The commands at the top show
+  it as it is.
