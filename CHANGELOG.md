@@ -191,6 +191,12 @@ Open a part below, or press Ctrl+F and search for a word.
 
 </details>
 
+## 0.114.2 (2026-12-23)
+
+### Fixes
+
+- Fork build (kyto64/Arke, branch fork): rebased onto upstream v0.14.2. The fork differences are unchanged (see FORK.md).
+
 ## 0.14.2 (2026-12-22)
 
 ### Fixes
