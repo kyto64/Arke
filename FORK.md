@@ -74,11 +74,13 @@ upstream Koimsurai/Arke releases vX.Y.Z
         |
         v
 track-upstream (GitHub Actions, daily)
-  1. detects the new stable tag (no new tag -> no-op; the fork release
-     for the mapped version already exists -> no-op)
+  1. detects the new stable tag, comparing upstream's own tags only —
+     never this fork's v0.1xx.z release tags, which sort above them all
+     (no new tag -> no-op; the fork release for the mapped version
+     already exists -> no-op)
   2. rebases branch `fork` onto the tag
-  3. sets the fork version mechanically (scheme above): Cargo.toml and
-     a new top section in all three CHANGELOG*.md, as a
+  3. sets the fork version mechanically (scheme above): Cargo.toml,
+     Cargo.lock and a new top section in all three CHANGELOG*.md, as a
      `release(fork):` commit
   4. pushes with --force-with-lease and dispatches fork-build
         |
@@ -97,9 +99,11 @@ installed copies update themselves from this fork's releases
 
 The rebase in step 2 is a plain `git rebase`. The only conflicts it
 ever resolves mechanically are in the files whose version-owned parts
-step 3 rewrites anyway: `Cargo.toml`'s version line (kept from the
-upstream side, then overwritten) and the three changelogs (both sides
-of a conflicting hunk are kept, then the new section is prepended).
+step 3 rewrites anyway: `Cargo.toml`'s version line and the version
+lines of Arke's own crates in `Cargo.lock` (kept from the upstream side,
+then overwritten; a dependency's version is never resolved this way) and
+the three changelogs (both sides of a conflicting hunk are kept, then
+the new section is prepended).
 
 ### Exceptions (this is where Claude comes in)
 
