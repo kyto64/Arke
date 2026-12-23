@@ -618,7 +618,9 @@ impl MediaKey {
         // document, a Visio drawing, a font), and a design file that carried no thumbnail (the
         // program that made it registers a provider): the thumbnail Windows makes in the thumbnail
         // host, until it turns out to have none for this file: then the type's icon, below.
+        // Fork patch (kyto64/Arke, fork): not for .psd/.psb/.ai, which keep their type icon (above).
         if let Some(px) = thumbnail_px
+            && !matches!(entry.extension(), "psd" | "psb" | "ai")
             && ((can_design_thumbnail(entry) && asks_windows(&path, entry))
                 || ((can_handler_thumbnail(entry) || can_shell_archive_thumbnail(entry))
                     && !has_no_preview(&path, entry)))
