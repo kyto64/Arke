@@ -1,30 +1,6 @@
-# Upstream tracking (kyto64/Arke, fork branch): once a day, check whether
-# Koimsurai/Arke has a newer stable release tag and, if so, follow it —
-# automatically, with no Claude involved on the normal path:
-#
-#   detect the new tag -> rebase the fork branch onto it -> set the fork
-#   version mechanically -> push -> dispatch fork-build, whose
-#   regression-test gate decides whether the signed release is published.
-#   Installed copies then update themselves from the fork's releases.
-#
-# Both versions compared — upstream's newest and the one the fork is based
-# on — come from the upstream repository's tags only, kept apart from this
-# repository's in refs/upstream-tags/. The fork's own release tags
-# (v0.1xx.z) must never take part: they sort above every upstream version,
-# so the fork would look ahead of upstream for good (issue #9).
-#
-# The rebase is plain `git rebase`. The only conflicts ever resolved
-# mechanically are in the files whose version-owned parts this workflow
-# rewrites itself right after the rebase: Cargo.toml's version line and
-# the version lines of Arke's own crates in Cargo.lock (resolved to the
-# upstream side, then overwritten with the fork version) and the three
-# changelogs (both sides of a conflicting hunk are kept,
-# then the new fork section is prepended). A conflict anywhere else
-# aborts the rebase untouched and opens a failure issue
-# ("Arke 追従失敗: v…（競合）"); a fork-build failure opens
-# "fork-build is failing" (from fork-build itself). Muse's daily check
-# watches for those issues and only then dispatches a Claude Code
-# session (the "Arke 開発" routine) to fix the exception. See FORK.md,
+# Follows Koimsurai/Arke's newest stable tag once a day: rebases the fork branch
+# onto it, sets the fork version, pushes and starts fork-build. What this is
+# allowed to resolve, and what happens when it can't, is agreed in FORK.md,
 # "Following upstream".
 name: track-upstream
 
@@ -52,6 +28,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
+          # Every way of not catching up ends here (or in a conflict issue):
+          # a green run means the fork has upstream's newest version. The
+          # reason goes into the failure issue.
+          fail() {
+            echo "$1"
+            echo "REASON=$1" >> "$GITHUB_ENV"
+            exit 1
+          }
           upstream_url=https://github.com/Koimsurai/Arke.git
           tmp=$(mktemp -d)
 
@@ -164,9 +148,11 @@ jobs:
 
           # --- detect ----------------------------------------------------
           # Upstream's tags go to a namespace of their own: refs/tags holds
-          # the fork's release tags too (see the top of this file).
+          # the fork's release tags too, and those (v0.1xx.z) sort above
+          # every upstream version: with them in the comparison the fork
+          # would look ahead of upstream for good (issue #9).
           if ! git fetch --no-tags "$upstream_url" "+refs/tags/v*:refs/upstream-tags/v*"; then
-            echo "could not fetch upstream's tags"; exit 1
+            fail "could not fetch upstream's tags"
           fi
           newest_stable() { # reads tag names, prints the newest X.Y.Z
             grep -oP '^v\K\d+\.\d+\.\d+$' | sort -V | tail -1
@@ -175,11 +161,26 @@ jobs:
           base=$(git for-each-ref --merged HEAD --format='%(refname:lstrip=2)' refs/upstream-tags | newest_stable || true)
           echo "upstream latest: ${latest:-none} / fork base: ${base:-none}"
           if [ -z "$latest" ] || [ -z "$base" ]; then
-            echo "could not tell upstream's newest version or the fork's base"; exit 1
+            fail "could not tell upstream's newest version or the fork's base"
           fi
           if [ "$latest" = "$base" ]; then
-            echo "fork base is current: nothing to do"
-            exit 0
+            # Caught up only once the version on the branch is out too: a
+            # fork-build that was cancelled or never started leaves no issue.
+            # One still at work is not a failure.
+            version=$(python3 -c 'import re; s=open("Cargo.toml",encoding="utf-8").read().split("[workspace.package]",1)[1]; print(re.search(r"(?m)^version = \"([^\"]*)\"", s).group(1))') \
+              || fail "could not read the fork version from Cargo.toml"
+            if [ "$(gh release view "v$version" --json isDraft --jq .isDraft)" = false ]; then
+              echo "fork base is current and v$version is released: nothing to do"
+              exit 0
+            fi
+            building=$(gh run list --workflow fork-build.yml --limit 20 --json status \
+              --jq '[.[] | select(.status != "completed")] | length') \
+              || fail "could not list fork-build runs"
+            if [ "$building" -gt 0 ]; then
+              echo "fork base is current; fork-build is still at work on v$version"
+              exit 0
+            fi
+            fail "the fork is based on upstream v$latest, but its version v$version is not released and no fork-build is running"
           fi
 
           # --- fork version ----------------------------------------------
@@ -199,8 +200,7 @@ jobs:
           done
           echo "fork version for upstream v$latest: $candidate (newest existing fork release: ${maxrel:-none})"
           if gh release view "v$candidate" >/dev/null 2>&1; then
-            echo "fork release v$candidate already exists: nothing to do"
-            exit 0
+            fail "fork release v$candidate exists already, but the branch is still based on upstream v$base, not v$latest"
           fi
 
           # --- rebase ------------------------------------------------------
@@ -256,7 +256,8 @@ jobs:
                 echo "Next step: a Claude Code session (the Arke 開発 routine) is dispatched from this issue by Muse's daily check to resolve the conflict by meaning and finish the follow-up. Do not resolve it by guessing."
               } > "$tmp/conflict-body.md"
               git rebase --abort || true
-              open_failure_issue "Arke 追従失敗: v$latest（競合）" "$tmp/conflict-body.md"
+              open_failure_issue "Arke 追従失敗: v$latest（競合）" "$tmp/conflict-body.md" \
+                || fail "rebase conflict on upstream v$latest, and its issue could not be opened"
               echo "rebase conflict on v$latest: aborted and recorded on a failure issue"
               exit 0
             fi
@@ -264,17 +265,20 @@ jobs:
             GIT_EDITOR=true git rebase --continue || true
           done
           if ! git merge-base --is-ancestor "$new_base" HEAD; then
-            echo "rebase did not complete onto v$latest"
-            exit 1
+            fail "the rebase did not complete onto upstream v$latest"
           fi
           echo "rebased onto v$latest: $(git rev-parse HEAD)"
 
           # --- version, push, dispatch ------------------------------------
-          python3 "$tmp/bump_version.py" "$candidate" "$latest" "$(date -u +%F)" rebase
-          git add Cargo.toml Cargo.lock CHANGELOG.md CHANGELOG.zh-TW.md CHANGELOG.zh-CN.md
-          git commit -m "release(fork): version $candidate (upstream v$latest)"
-          git push --force-with-lease="refs/heads/fork:$old_head" origin "HEAD:refs/heads/fork"
-          gh workflow run fork-build.yml --ref fork
+          python3 "$tmp/bump_version.py" "$candidate" "$latest" "$(date -u +%F)" rebase \
+            || fail "could not set the fork version $candidate"
+          git commit -m "release(fork): version $candidate (upstream v$latest)" \
+            Cargo.toml Cargo.lock CHANGELOG.md CHANGELOG.zh-TW.md CHANGELOG.zh-CN.md \
+            || fail "could not commit the fork version $candidate"
+          git push --force-with-lease="refs/heads/fork:$old_head" origin "HEAD:refs/heads/fork" \
+            || fail "the branch rebased onto upstream v$latest could not be pushed"
+          gh workflow run fork-build.yml --ref fork \
+            || fail "the branch is on upstream v$latest, but fork-build could not be started"
           echo "pushed and dispatched fork-build for fork v$candidate (upstream v$latest)"
       - name: open an issue on failure
         if: failure()
@@ -283,7 +287,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           title="track-upstream is failing"
-          body="track-upstream run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed (branch $GITHUB_REF_NAME, commit $GITHUB_SHA). See the run log for the failing step. A rebase conflict does not fail this run (it opens its own issue instead), so this means the automation itself broke."
+          body="track-upstream run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed (branch $GITHUB_REF_NAME, commit $GITHUB_SHA): ${REASON:-see the run log for the failing step}. The fork has not caught up with upstream's newest version. A rebase conflict does not fail this run (it opens its own issue instead)."
           if gh issue list --state open --search "$title in:title" --json number --jq 'length' | grep -qx 0; then
             gh issue create --title "$title" --body "$body"
           else
