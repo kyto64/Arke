@@ -2,6 +2,12 @@
 
 由 `cargo xtask version` 根据 `.changeset/` 中的文件生成；英文版是 [CHANGELOG.md](CHANGELOG.md)。
 
+## 0.115.1 (2026-12-27)
+
+### 修复
+
+- Fork 构建（kyto64/Arke，分支 fork）：已 rebase 至上游 v0.15.1。fork 的差异保持不变（见 FORK.md）。
+
 ## 0.15.1 (2026-12-26)
 
 ### 用起来不一样的地方
