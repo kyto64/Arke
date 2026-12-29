@@ -20,6 +20,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The rebased branch can contain upstream's workflow changes, which
+          # GITHUB_TOKEN may not push. ARKE_TRACK_PAT is a fine-grained PAT
+          # scoped to this repository with contents+workflows write.
+          token: ${{ secrets.ARKE_TRACK_PAT }}
           ref: fork
           fetch-depth: 0 # zizmor: ignore[artipacked] this job pushes the rebased branch; nothing is uploaded from it
       - name: detect, rebase, bump the fork version and dispatch fork-build
